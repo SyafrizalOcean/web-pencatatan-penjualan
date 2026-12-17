@@ -25,18 +25,37 @@
 </div>
 
 <main>
-  <!-- LOGIN -->
-  <section id="vLogin" class="view narrow" hidden>
-    <div class="card pad">
-      <h1>Masuk</h1>
-      <p class="muted">Catat pengeluaran dan pembayaran proyek, lalu kirim tagihan ke pelanggan.</p>
-      <form id="fLogin" class="stack">
-        <label>Email<input type="email" name="email" required autocomplete="email"></label>
-        <label>Kata sandi<input type="password" name="pass" required minlength="6" autocomplete="current-password"></label>
-        <button class="btn primary" type="submit">Masuk</button>
-        <button class="btn" type="button" id="btnSignup">Daftar akun baru</button>
-        <p id="loginMsg" class="msg"></p>
-      </form>
+  <!-- HALAMAN DEPAN + MASUK/DAFTAR -->
+  <section id="vLogin" class="view" hidden>
+    <div class="landing">
+      <div class="hero">
+        <p class="eyebrow">Gratis · tanpa instal · bisa dari HP</p>
+        <h1 class="hero-title">Pembukuan usaha tanpa ribet Excel</h1>
+        <p class="hero-sub">Catat uang keluar dan uang masuk dalam hitungan detik. Saldo dan sisa tagihan dihitung otomatis, lalu unduh ke Excel atau kirim tagihan PDF ke pelanggan.</p>
+        <ul class="perks">
+          <li><b>Input cepat</b> — tulis jumlah seperti biasa: <code>150rb</code>, <code>1,5jt</code>.</li>
+          <li><b>Banyak buku</b> — pisahkan per proyek, toko, atau pelanggan.</li>
+          <li><b>Excel lama bisa diimpor</b> — tidak perlu mengetik ulang.</li>
+          <li><b>Data pribadi</b> — tiap akun hanya melihat datanya sendiri.</li>
+        </ul>
+      </div>
+
+      <div class="card pad auth">
+        <div class="tabs" role="tablist">
+          <button type="button" role="tab" data-tab="masuk" class="on">Masuk</button>
+          <button type="button" role="tab" data-tab="daftar">Daftar baru</button>
+        </div>
+        <form id="fLogin" class="stack">
+          <label>Email<input type="email" name="email" required autocomplete="email" placeholder="nama@email.com"></label>
+          <label class="pw">Kata sandi
+            <input type="password" name="pass" required minlength="6" autocomplete="current-password" placeholder="Minimal 6 karakter">
+            <button type="button" class="eye" aria-label="Tampilkan kata sandi">Lihat</button>
+          </label>
+          <button class="btn primary big" type="submit" id="btnAuth">Masuk</button>
+          <button class="link-btn" type="button" id="btnForgot">Lupa kata sandi?</button>
+          <p id="loginMsg" class="msg"></p>
+        </form>
+      </div>
     </div>
   </section>
 
@@ -75,7 +94,8 @@
             <button id="btnPrint">Cetak / PDF tagihan</button>
           </div>
         </div>
-        <button class="btn primary" id="btnAdd">+ Catat</button>
+        <button class="btn out-btn add-d" data-add="d">&minus; Uang keluar</button>
+        <button class="btn in-btn add-k" data-add="k">+ Uang masuk</button>
       </div>
     </div>
 
@@ -106,10 +126,14 @@
         <tfoot></tfoot>
       </table>
       <div id="emptyBook" class="empty" hidden>
-        Belum ada catatan. Tekan <b>+ Catat</b>, atau impor file Excel lama lewat menu <b>Lainnya</b>.
+        Belum ada catatan.
       </div>
     </div>
-    <p class="hint">Debit = uang keluar (belanja, ongkir, fee). Kredit = uang masuk (deposit, pembayaran). Saldo minus = sisa yang belum dibayar.</p>
+    <div class="bottom-bar">
+      <button class="btn out-btn" data-add="d">&minus; Uang keluar</button>
+      <button class="btn in-btn" data-add="k">+ Uang masuk</button>
+    </div>
+    <p class="hint">Debit = uang keluar (belanja, ongkir, fee). Kredit = uang masuk (deposit, pembayaran). Saldo minus = uang keluar lebih besar dari uang masuk (misalnya sisa tagihan yang belum dibayar).</p>
   </section>
 
   <!-- PENGATURAN -->
@@ -124,6 +148,11 @@
       <button class="btn primary" type="submit">Simpan</button>
       <p class="msg" id="profMsg"></p>
     </form>
+    <div class="card pad stack" id="acctBox" hidden>
+      <h2>Akun</h2>
+      <p class="muted">Masuk sebagai <b id="acctEmail"></b></p>
+      <button class="btn" type="button" id="btnLogout2">Keluar dari akun</button>
+    </div>
     <div class="card pad stack" id="demoTools" hidden>
       <h2>Data demo</h2>
       <p class="muted">Data tersimpan di browser ini. Hapus semua untuk mulai dari awal.</p>
@@ -136,27 +165,42 @@
 <dialog id="dEntry" class="dlg">
   <form method="dialog" id="fEntry" class="stack">
     <h2 id="entryTitle">Catat transaksi</h2>
-    <div class="seg" role="radiogroup">
-      <label><input type="radio" name="jenis" value="d" checked><span>Uang keluar (Debit)</span></label>
-      <label><input type="radio" name="jenis" value="k"><span>Uang masuk (Kredit)</span></label>
+    <div class="seg" role="radiogroup" aria-label="Jenis">
+      <label><input type="radio" name="jenis" value="d" checked><span>&minus; Uang keluar</span></label>
+      <label><input type="radio" name="jenis" value="k"><span>+ Uang masuk</span></label>
     </div>
-    <label>Tanggal<input type="date" name="tgl"></label>
-    <label>Nama barang / uraian<input name="uraian" required list="uraianList" autocomplete="off"></label>
+    <label><span class="lt" id="uraianLbl">Untuk apa?</span>
+      <input name="uraian" required list="uraianList" autocomplete="off" enterkeyhint="next" placeholder="Contoh: Beli kabel, Ongkir, Bayar dari pelanggan">
+    </label>
     <datalist id="uraianList"></datalist>
-    <div class="row2">
-      <label><span class="lt">Unit <small>(opsional)</small></span><input name="unit" inputmode="decimal"></label>
-      <label><span class="lt">Harga satuan <small>(opsional)</small></span><input name="harga" inputmode="numeric" class="money"></label>
+    <label><span class="lt">Jumlah</span>
+      <div class="amt-wrap"><span class="cur">Rp</span><input name="jumlah" inputmode="decimal" class="money big" required autocomplete="off" enterkeyhint="done" placeholder="0"></div>
+    </label>
+    <div class="amt-tools">
+      <button type="button" class="chip" data-mult="1000">&times; ribu</button>
+      <button type="button" class="chip" data-mult="1000000">&times; juta</button>
+      <span class="amt-prev" id="amtPrev"></span>
     </div>
-    <label>Jumlah (Rp)<input name="jumlah" inputmode="numeric" class="money big" required></label>
+    <p class="hint tiny">Bisa ditulis singkat: <b>150rb</b>, <b>1,5jt</b>, atau ketik 150 lalu tekan &times; ribu.</p>
     <p class="hint" id="autoHint" hidden>Jumlah dihitung otomatis dari unit &times; harga satuan.</p>
-    <label><span class="lt">Keterangan <small>(opsional)</small></span><input name="ket"></label>
+    <label class="date-row"><span class="lt">Tanggal</span><input type="date" name="tgl"></label>
+    <details id="moreFields">
+      <summary>+ Unit &times; harga satuan, keterangan</summary>
+      <div class="stack" style="margin-top:.75rem">
+        <div class="row2">
+          <label><span class="lt">Unit</span><input name="unit" inputmode="decimal" placeholder="Mis. 2"></label>
+          <label><span class="lt">Harga satuan</span><input name="harga" inputmode="decimal" class="money" placeholder="Mis. 800rb"></label>
+        </div>
+        <label><span class="lt">Keterangan</span><input name="ket" placeholder="Mis. via BCA, nota no. 12"></label>
+      </div>
+    </details>
     <div class="dlg-actions">
       <button class="btn danger" type="button" id="btnDelEntry" hidden>Hapus</button>
       <span class="grow"></span>
-      <button class="btn" value="cancel" formnovalidate>Batal</button>
+      <button class="btn" type="button" data-close>Batal</button>
       <button class="btn primary" id="btnSaveEntry" value="ok">Simpan</button>
     </div>
-    <label class="check" id="keepWrap"><input type="checkbox" id="keepOpen"> Simpan lalu catat lagi</label>
+    <label class="check" id="keepWrap"><input type="checkbox" id="keepOpen"> Langsung catat lagi setelah simpan</label>
   </form>
 </dialog>
 
@@ -171,7 +215,7 @@
     <div class="dlg-actions">
       <button class="btn danger" type="button" id="btnDelBook" hidden>Hapus buku</button>
       <span class="grow"></span>
-      <button class="btn" value="cancel" formnovalidate>Batal</button>
+      <button class="btn" type="button" data-close>Batal</button>
       <button class="btn primary" value="ok">Simpan</button>
     </div>
   </form>
@@ -187,9 +231,19 @@
     <div id="impPreview"></div>
     <div class="dlg-actions">
       <span class="grow"></span>
-      <button class="btn" value="cancel" formnovalidate>Batal</button>
+      <button class="btn" type="button" data-close>Batal</button>
       <button class="btn primary" id="btnDoImport" type="button" disabled>Impor</button>
     </div>
+  </form>
+</dialog>
+
+<!-- KATA SANDI BARU (dari tautan lupa sandi) -->
+<dialog id="dNewPass" class="dlg">
+  <form id="fNewPass" class="stack">
+    <h2>Buat kata sandi baru</h2>
+    <label>Kata sandi baru<input type="password" name="pass" required minlength="6" autocomplete="new-password"></label>
+    <button class="btn primary" type="submit">Simpan kata sandi</button>
+    <p class="msg" id="npMsg"></p>
   </form>
 </dialog>
 
@@ -199,7 +253,7 @@
     <p id="confirmText"></p>
     <div class="dlg-actions">
       <span class="grow"></span>
-      <button class="btn" value="no">Batal</button>
+      <button class="btn" type="button" data-close>Batal</button>
       <button class="btn danger" value="yes" id="confirmYes">Hapus</button>
     </div>
   </form>

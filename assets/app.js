@@ -152,9 +152,9 @@ function totals(rows) {
   return { debit, kredit, saldo: kredit - debit };
 }
 function saldoLabel(s) {
-  if (s < 0) return 'Sisa tagihan (belum dibayar)';
-  if (s > 0) return 'Saldo lebih / sisa deposit';
-  return 'Lunas';
+  if (s < 0) return 'Saldo minus (belum tertutup)';
+  if (s > 0) return 'Saldo';
+  return 'Saldo';
 }
 
 /* ---------- Daftar buku ---------- */
@@ -179,18 +179,24 @@ async function openBooks() {
   };
   const active = books.filter(b => !b.archived), arch = books.filter(b => b.archived);
   $('#bookList').innerHTML = active.length ? active.map(card).join('')
-    : `<div class="card empty" style="grid-column:1/-1">Belum ada buku. Tekan <b>+ Buku baru</b> untuk mulai, misalnya "Pembukuan WiFi Padang".</div>`;
+    : `<div class="card welcome" style="grid-column:1/-1">
+        <h2>Selamat datang! 👋</h2>
+        <p class="muted">Mulai dalam 3 langkah: <b>1.</b> buat buku &nbsp; <b>2.</b> catat uang keluar &amp; masuk &nbsp; <b>3.</b> unduh Excel atau cetak tagihan.</p>
+        <p class="muted" style="margin-top:.9rem">Buku untuk apa? Pilih salah satu atau tulis sendiri:</p>
+        <div class="presets">
+          ${['Proyek', 'Toko / dagangan', 'Kas harian', 'Utang-piutang', 'Arisan / kas kelompok'].map(n => `<button type="button" class="chip big" data-preset="${n}">${n}</button>`).join('')}
+          <button type="button" class="chip big solid" data-preset="">+ Nama sendiri</button>
+        </div>
+      </div>`;
+  $$('[data-preset]').forEach(c => c.addEventListener('click', () => openBookForm(null, c.dataset.preset)));
   $('#archWrap').hidden = !arch.length;
   $('#bookArch').innerHTML = arch.map(card).join('');
 
-  let owed = 0, spent = 0, paid = 0;
-  active.forEach(b => {
-    const t = by[b.id]; if (!t) return;
-    spent += t.debit; paid += t.kredit;
-    if (t.kredit - t.debit < 0) owed += t.debit - t.kredit;
-  });
+  let spent = 0, paid = 0;
+  active.forEach(b => { const t = by[b.id]; if (t) { spent += t.debit; paid += t.kredit; } });
+  const all = paid - spent;
   $('#sumAll').innerHTML = active.length ? `
-    <div class="stat main ${owed > 0 ? 'neg' : 'pos'}"><div class="k">Total sisa tagihan</div><div class="v ${owed > 0 ? 'neg' : ''}">${rp(owed)}</div><div class="s">dari ${active.length} buku aktif</div></div>
+    <div class="stat main ${all < 0 ? 'neg' : 'pos'}"><div class="k">Saldo semua buku</div><div class="v ${all < 0 ? 'neg' : all > 0 ? 'pos' : ''}">${rp(all)}</div><div class="s">dari ${active.length} buku aktif</div></div>
     <div class="stat out"><div class="k">Total uang keluar</div><div class="v">${rp(spent)}</div></div>
     <div class="stat in"><div class="k">Total uang masuk</div><div class="v">${rp(paid)}</div></div>` : '';
   show('vBooks');
@@ -223,7 +229,7 @@ function renderBook() {
   S.withSaldo = S.entries.map((e, i) => { saldo += (+e.kredit || 0) - (+e.debit || 0); return { ...e, no: i + 1, saldo }; });
   const t = totals(S.entries);
   $('#bkStats').innerHTML = `
-    <div class="stat main ${t.saldo < 0 ? 'neg' : 'pos'}"><div class="k">${saldoLabel(t.saldo)}</div><div class="v ${t.saldo < 0 ? 'neg' : t.saldo > 0 ? 'pos' : ''}">${rp(t.saldo)}</div><div class="s">${S.entries.length} catatan</div></div>
+    <div class="stat main ${t.saldo < 0 ? 'neg' : 'pos'}"><div class="k">${saldoLabel(t.saldo)}</div><div class="v ${t.saldo < 0 ? 'neg' : t.saldo > 0 ? 'pos' : ''}">${rp(t.saldo)}</div><div class="s">${t.saldo < 0 ? 'Uang keluar lebih besar dari uang masuk' : t.saldo > 0 ? 'Uang masuk lebih besar dari uang keluar' : 'Uang masuk = uang keluar'} · ${S.entries.length} catatan</div></div>
     <div class="stat out"><div class="k">Total uang keluar (debit)</div><div class="v">${rp(t.debit)}</div></div>
     <div class="stat in"><div class="k">Total uang masuk (kredit)</div><div class="v">${rp(t.kredit)}</div></div>`;
 
@@ -253,7 +259,9 @@ function renderBook() {
   $('#emptyBook').hidden = rows.length > 0;
   $('#emptyBook').innerHTML = S.entries.length
     ? 'Tidak ada catatan yang cocok dengan filter.'
-    : 'Belum ada catatan. Tekan <b>+ Catat</b>, atau impor file Excel lama lewat menu <b>Lainnya</b>.';
+    : `<b>Buku masih kosong.</b><br>Tekan <b class="neg">&minus; Uang keluar</b> untuk mencatat belanja/biaya, atau <b class="pos">+ Uang masuk</b> untuk pembayaran yang diterima.<br><br>
+       Punya catatan lama di Excel? <button type="button" class="link-btn" id="emptyImport">Impor dari Excel</button>`;
+  $('#emptyImport')?.addEventListener('click', () => $('#btnImport').click());
   $('#uraianList').innerHTML = [...new Set(S.entries.map(e => e.uraian))].slice(-200).map(u => `<option value="${esc(u)}">`).join('');
 }
 
@@ -266,49 +274,107 @@ $('#ledger tbody').addEventListener('click', e => {
 
 /* ---------- Form catatan ---------- */
 const fE = $('#fEntry');
-function fmtMoneyInput(inp) {
-  const n = digits(inp.value);
-  inp.value = n ? n.toLocaleString('id-ID') : '';
+
+// Angka desimal ala Indonesia: "1,5" -> 1.5 ; "1.500" -> 1500 ; "1.5" -> 1.5
+function looseNum(t) {
+  t = String(t).replace(/\s/g, '');
+  if (!t) return NaN;
+  if (t.includes(',')) return parseFloat(t.replace(/\./g, '').replace(',', '.'));
+  if (/^\d{1,3}(\.\d{3})+$/.test(t)) return parseFloat(t.replace(/\./g, ''));
+  return parseFloat(t);
 }
-$$('input.money').forEach(i => i.addEventListener('input', () => fmtMoneyInput(i)));
+// Jumlah rupiah: "1.500.000", "1500000", "150rb", "150 ribu", "1,5jt", "2 juta", "Rp 25.000"
+function parseAmount(v) {
+  const t = String(v ?? '').toLowerCase().replace(/rp\.?/g, '').replace(/\s+/g, '');
+  if (!t) return 0;
+  const m = t.match(/^([\d.,]*\d)(rb|ribu|k|jt|juta)?$/);
+  if (!m) return digits(t);
+  if (m[2]) {
+    const mult = /^(jt|juta)$/.test(m[2]) ? 1e6 : 1e3;
+    const n = looseNum(m[1]);
+    return isNaN(n) ? 0 : Math.round(n * mult);
+  }
+  return digits(m[1].replace(/,\d{1,2}$/, ''));
+}
+const idr = n => n ? n.toLocaleString('id-ID') : '';
+function liveMoney(inp) { // beri titik ribuan saat mengetik angka biasa
+  if (/^[\d.]*$/.test(inp.value)) {
+    const n = digits(inp.value);
+    inp.value = idr(n);
+  }
+}
+function showPrev() {
+  const raw = fE.jumlah.value.trim(), n = parseAmount(raw);
+  const plain = /^[\d.]*$/.test(raw);
+  $('#amtPrev').textContent = n && !plain ? '= ' + rp(n) : '';
+}
+fE.jumlah.addEventListener('input', () => { liveMoney(fE.jumlah); showPrev(); $('#autoHint').hidden = true; });
+fE.jumlah.addEventListener('blur', () => {
+  if (!/[a-z]/i.test(fE.jumlah.value)) return; // "1,5" dibiarkan agar bisa ditekan × juta
+  const n = parseAmount(fE.jumlah.value); if (n) fE.jumlah.value = idr(n); showPrev();
+});
+fE.harga.addEventListener('input', () => { liveMoney(fE.harga); autoJumlah(); });
+fE.harga.addEventListener('blur', () => { const n = parseAmount(fE.harga.value); if (n) fE.harga.value = idr(n); });
+$$('.amt-tools .chip').forEach(c => c.addEventListener('pointerdown', e => e.preventDefault())); // jangan ambil fokus
+$$('.amt-tools .chip').forEach(c => c.addEventListener('click', () => {
+  const raw = fE.jumlah.value.trim();
+  const base = /[a-z]/i.test(raw) ? parseAmount(raw) : looseNum(raw);
+  if (!base || isNaN(base)) { fE.jumlah.focus(); return; }
+  fE.jumlah.value = idr(Math.round(base * +c.dataset.mult));
+  showPrev(); fE.jumlah.focus();
+}));
 function autoJumlah() {
-  const u = parseUnit(fE.unit.value), h = digits(fE.harga.value);
+  const u = parseUnit(fE.unit.value), h = parseAmount(fE.harga.value);
   const auto = u != null && h > 0;
   $('#autoHint').hidden = !auto;
-  if (auto) fE.jumlah.value = Math.round(u * h).toLocaleString('id-ID');
+  if (auto) { fE.jumlah.value = idr(Math.round(u * h)); showPrev(); }
 }
 fE.unit.addEventListener('input', autoJumlah);
-fE.harga.addEventListener('input', autoJumlah);
+function setJenisUI() {
+  const k = fE.jenis.value === 'k';
+  $('#uraianLbl').textContent = k ? 'Dari siapa / untuk apa?' : 'Untuk apa?';
+  fE.uraian.placeholder = k ? 'Contoh: Pembayaran dari Pak Budi, Deposit' : 'Contoh: Beli kabel, Ongkir, Fee teknisi';
+  $('#btnSaveEntry').className = 'btn ' + (k ? 'in-btn' : 'out-btn');
+  if (!S.editing) $('#entryTitle').textContent = k ? 'Catat uang masuk' : 'Catat uang keluar';
+}
+$$('#fEntry [name=jenis]').forEach(r => r.addEventListener('change', setJenisUI));
 
-function openEntry(e) {
+function openEntry(e, jenis) {
   S.editing = e || null;
   fE.reset();
-  $('#entryTitle').textContent = e ? 'Ubah catatan' : 'Catat transaksi';
+  $('#entryTitle').textContent = 'Ubah catatan';
   $('#btnDelEntry').hidden = !e;
   $('#keepWrap').hidden = !!e;
   $('#autoHint').hidden = true;
+  $('#amtPrev').textContent = '';
   if (e) {
     const k = +e.kredit > 0 && !(+e.debit > 0);
     fE.jenis.value = k ? 'k' : 'd';
     fE.tgl.value = e.tgl || '';
     fE.uraian.value = e.uraian;
     fE.unit.value = e.unit != null ? String(e.unit).replace('.', ',') : '';
-    fE.harga.value = e.harga ? (+e.harga).toLocaleString('id-ID') : '';
-    fE.jumlah.value = (k ? +e.kredit : +e.debit).toLocaleString('id-ID');
+    fE.harga.value = e.harga ? idr(+e.harga) : '';
+    fE.jumlah.value = idr(k ? +e.kredit : +e.debit);
     fE.ket.value = e.ket || '';
+    $('#moreFields').open = !!(fE.unit.value || fE.harga.value || fE.ket.value);
   } else {
+    fE.jenis.value = jenis || 'd';
     const last = S.entries[S.entries.length - 1];
     fE.tgl.value = today() >= (last?.tgl || '') ? today() : last.tgl;
     $('#keepOpen').checked = !!openEntry._keep;
+    $('#moreFields').open = false;
   }
+  setJenisUI();
   $('#dEntry').showModal();
   if (!e) fE.uraian.focus();
 }
+// Enter di kolom "untuk apa" pindah ke jumlah
+fE.uraian.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); fE.jumlah.focus(); } });
 
 fE.addEventListener('submit', async ev => {
   if (ev.submitter && ev.submitter.value === 'cancel') return;
   ev.preventDefault();
-  const jumlah = digits(fE.jumlah.value);
+  const jumlah = parseAmount(fE.jumlah.value);
   if (!fE.uraian.value.trim()) { fE.uraian.focus(); return; }
   if (!jumlah) { toast('Jumlah belum diisi'); fE.jumlah.focus(); return; }
   const k = fE.jenis.value === 'k';
@@ -317,7 +383,7 @@ fE.addEventListener('submit', async ev => {
     tgl: fE.tgl.value || null,
     uraian: fE.uraian.value.trim(),
     unit: parseUnit(fE.unit.value),
-    harga: digits(fE.harga.value) || null,
+    harga: parseAmount(fE.harga.value) || null,
     debit: k ? 0 : jumlah,
     kredit: k ? jumlah : 0,
     ket: fE.ket.value.trim() || null,
@@ -328,16 +394,21 @@ fE.addEventListener('submit', async ev => {
   try {
     await DB.saveEntry(row);
     S.entries = sortEntries(await DB.entries(S.book.id));
-    S.flash = row.id || null;
+    const flashId = row.id || S.entries.find(x => x.urut === row.urut && x.uraian === row.uraian)?.id;
+    S.flash = flashId;
     renderBook();
     S.flash = null;
-    toast(S.editing ? 'Catatan diubah' : 'Tersimpan');
+    toast(S.editing ? 'Catatan diubah' : `Tersimpan: ${row.uraian} ${rp(k ? jumlah : -jumlah)}`);
     openEntry._keep = !S.editing && $('#keepOpen').checked;
     if (openEntry._keep) {
       const tgl = fE.tgl.value, jenis = fE.jenis.value;
       fE.reset(); fE.tgl.value = tgl; fE.jenis.value = jenis; $('#keepOpen').checked = true;
-      $('#autoHint').hidden = true; fE.uraian.focus();
-    } else $('#dEntry').close();
+      $('#autoHint').hidden = true; $('#amtPrev').textContent = ''; setJenisUI(); fE.uraian.focus();
+    } else {
+      $('#dEntry').close();
+      const tr = flashId && $(`#ledger tr[data-id="${flashId}"]`);
+      if (tr) tr.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
   } catch (err) { toast('Gagal menyimpan: ' + err.message); }
   finally { btn.disabled = false; }
 });
@@ -349,18 +420,20 @@ $('#btnDelEntry').addEventListener('click', async () => {
   S.entries = S.entries.filter(x => x.id !== e.id);
   renderBook(); toast('Catatan dihapus');
 });
-$('#btnAdd').addEventListener('click', () => openEntry());
+$$('[data-add]').forEach(b => b.addEventListener('click', () => openEntry(null, b.dataset.add)));
 
 /* ---------- Form buku ---------- */
 const fB = $('#fBook');
-function openBookForm(b) {
+function openBookForm(b, preset) {
   S.editingBook = b || null;
   fB.reset();
+  if (!b && preset) fB.name.value = preset + ' ';
   $('#bookDlgTitle').textContent = b ? 'Ubah buku' : 'Buku baru';
   $('#btnDelBook').hidden = !b;
   $('#archLbl').hidden = !b;
   if (b) { fB.name.value = b.name; fB.client.value = b.client || ''; fB.note.value = b.note || ''; fB.archived.checked = !!b.archived; }
   $('#dBook').showModal();
+  fB.name.focus(); fB.name.setSelectionRange(fB.name.value.length, fB.name.value.length);
 }
 fB.addEventListener('submit', async ev => {
   if (ev.submitter && ev.submitter.value === 'cancel') return;
@@ -731,6 +804,8 @@ async function openSettings() {
   ['usaha', 'alamat', 'telp', 'rekening'].forEach(k => (f[k].value = S.profile[k] || ''));
   $('#profMsg').textContent = '';
   $('#demoTools').hidden = !DEMO;
+  $('#acctBox').hidden = DEMO;
+  if (!DEMO) $('#acctEmail').textContent = (await DB.session())?.user?.email || '';
   show('vSettings');
 }
 $('#fProfile').addEventListener('submit', async e => {
@@ -747,28 +822,73 @@ $('#btnWipe').addEventListener('click', async () => {
   toast('Data demo dihapus'); location.hash = '#buku';
 });
 
-/* ---------- Login ---------- */
+/* ---------- Masuk / daftar / lupa sandi ---------- */
 const lmsg = (t, ok) => { const m = $('#loginMsg'); m.textContent = t; m.className = 'msg ' + (ok ? 'ok' : 'err'); };
+const AUTH_ERR = {
+  'Invalid login credentials': 'Email atau kata sandi salah.',
+  'Email not confirmed': 'Email belum dikonfirmasi. Buka email Anda dan klik tautan konfirmasi.',
+  'User already registered': 'Email ini sudah terdaftar. Silakan pilih tab Masuk.',
+  'Password should be at least 6 characters.': 'Kata sandi minimal 6 karakter.',
+  'Email address not authorized': 'Pengiriman email dari web ini belum diaktifkan. Hubungi pengelola web.',
+  'Signups not allowed for this instance': 'Pendaftaran akun baru sedang ditutup.',
+};
+const authErr = e => AUTH_ERR[e.message] || (/rate limit/i.test(e.message) ? 'Terlalu banyak percobaan. Coba lagi beberapa menit lagi.' : e.message);
+let authTab = 'masuk';
+$$('.tabs [data-tab]').forEach(t => t.addEventListener('click', () => {
+  authTab = t.dataset.tab;
+  $$('.tabs [data-tab]').forEach(x => x.classList.toggle('on', x === t));
+  $('#btnAuth').textContent = authTab === 'masuk' ? 'Masuk' : 'Daftar sekarang';
+  $('#fLogin').pass.autocomplete = authTab === 'masuk' ? 'current-password' : 'new-password';
+  $('#btnForgot').hidden = authTab !== 'masuk';
+  lmsg('');
+}));
+$('.pw .eye').addEventListener('click', e => {
+  const i = $('#fLogin').pass, show = i.type === 'password';
+  i.type = show ? 'text' : 'password'; e.target.textContent = show ? 'Tutup' : 'Lihat';
+});
+const redirectTo = () => location.origin + location.pathname;
 $('#fLogin').addEventListener('submit', async e => {
   e.preventDefault();
-  const f = e.target; lmsg('Memproses…', true);
-  const { error } = await sb.auth.signInWithPassword({ email: f.email.value.trim(), password: f.pass.value });
-  if (error) lmsg(error.message === 'Invalid login credentials' ? 'Email atau kata sandi salah.' : error.message);
-  else { lmsg(''); route(); }
+  if (DEMO) return;
+  const f = e.target, email = f.email.value.trim(), password = f.pass.value;
+  const btn = $('#btnAuth'); btn.disabled = true;
+  try {
+    if (authTab === 'masuk') {
+      lmsg('Memproses…', true);
+      const { error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) return lmsg(authErr(error));
+      lmsg(''); route();
+    } else {
+      lmsg('Mendaftarkan…', true);
+      const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: redirectTo() } });
+      if (error) return lmsg(authErr(error));
+      if (data.session) { lmsg(''); route(); }
+      else if (data.user && !data.user.identities?.length) lmsg('Email ini sudah terdaftar. Silakan pilih tab Masuk.');
+      else lmsg('Pendaftaran berhasil! Buka email Anda (cek juga folder Spam), klik tautan konfirmasi, lalu masuk.', true);
+    }
+  } finally { btn.disabled = false; }
 });
-$('#btnSignup').addEventListener('click', async () => {
-  const f = $('#fLogin');
-  if (!f.reportValidity()) return;
-  lmsg('Mendaftarkan…', true);
-  const { data, error } = await sb.auth.signUp({ email: f.email.value.trim(), password: f.pass.value,
-    options: { emailRedirectTo: location.origin + location.pathname } });
-  if (error) return lmsg(error.message);
-  if (data.session) { lmsg(''); route(); }
-  else lmsg('Pendaftaran berhasil. Buka email Anda dan klik tautan konfirmasi, lalu masuk.', true);
+$('#btnForgot').addEventListener('click', async () => {
+  const f = $('#fLogin'), email = f.email.value.trim();
+  if (!email || !f.email.checkValidity()) { lmsg('Tulis email Anda dulu, lalu tekan "Lupa kata sandi?" lagi.'); f.email.focus(); return; }
+  lmsg('Mengirim…', true);
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: redirectTo() });
+  lmsg(error ? authErr(error) : 'Tautan untuk membuat kata sandi baru sudah dikirim ke ' + email + '.', !error);
 });
+$('#fNewPass').addEventListener('submit', async e => {
+  e.preventDefault();
+  const { error } = await sb.auth.updateUser({ password: e.target.pass.value });
+  const m = $('#npMsg');
+  if (error) { m.className = 'msg err'; m.textContent = authErr(error); return; }
+  $('#dNewPass').close(); toast('Kata sandi baru tersimpan'); route();
+});
+$('#btnLogout2').addEventListener('click', () => $('#btnLogout').click());
 $('#btnLogout').addEventListener('click', async () => {
-  await sb.auth.signOut(); S.books = []; location.hash = ''; show('vLogin');
+  await sb.auth.signOut(); S.books = []; history.replaceState(null, '', location.pathname); show('vLogin');
 });
+
+/* Tombol Batal di semua dialog */
+$$('dialog [data-close]').forEach(b => b.addEventListener('click', () => b.closest('dialog').close()));
 
 /* ---------- Mulai ---------- */
 $('#appName').textContent = CFG.APP_NAME || 'Pembukuan';
@@ -777,7 +897,10 @@ $('#demoBar').hidden = !DEMO;
 if (!DEMO) {
   if (!window.supabase) { document.body.innerHTML = '<p style="padding:2rem">Gagal memuat Supabase. Periksa koneksi internet lalu muat ulang.</p>'; return; }
   sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
-  sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_IN' || ev === 'SIGNED_OUT') route(); });
+  sb.auth.onAuthStateChange(ev => {
+    if (ev === 'PASSWORD_RECOVERY') { $('#dNewPass').showModal(); return; }
+    if (ev === 'SIGNED_IN' || ev === 'SIGNED_OUT') setTimeout(route, 0);
+  });
 }
 addEventListener('hashchange', route);
 route();

@@ -4,7 +4,8 @@ Web sederhana untuk mengganti pembukuan Excel (format "TANGGAL · NAMA BARANG ·
 
 ## Fitur
 - **Buku per proyek/pelanggan** (mis. "Pembukuan WiFi Padang"), bisa diarsipkan jika selesai.
-- **Catat transaksi** dari HP atau laptop: uang keluar (debit) / uang masuk (kredit), unit × harga satuan dihitung otomatis.
+- **Untuk siapa saja**: halaman depan, daftar akun, masuk, dan lupa kata sandi. Pengguna baru disambut dengan pilihan buku (Proyek, Toko, Kas harian, …).
+- **Input cepat**: tombol besar *Uang keluar* / *Uang masuk* (di HP menempel di bawah layar), cukup isi "untuk apa" dan jumlah. Jumlah bisa ditulis `150rb`, `1,5jt`, `2 juta`, atau ketik 150 lalu tekan *× ribu*. Unit × harga satuan dan keterangan opsional (disembunyikan).
 - **Semua catatan bisa diubah atau dihapus**: ketuk baris atau tombol *Ubah*.
 - **Saldo berjalan** seperti di Excel, plus ringkasan: total keluar, total masuk, sisa tagihan.
 - **Cari & saring** per kata, rentang tanggal, atau jenis transaksi.
@@ -25,13 +26,16 @@ python3 -m http.server 8000
 ```
 
 ## Memasang versi online (sekali saja)
+Web ini untuk **siapa saja**: setiap orang mendaftar dengan email + kata sandi, lalu punya buku-bukunya sendiri. Data tiap akun terkunci oleh aturan keamanan database (RLS), jadi tidak bisa dilihat akun lain.
+
 1. **Buat project Supabase** di https://supabase.com → New project (region Singapore).
 2. Buka **SQL Editor** → New query → tempel isi `supabase/schema.sql` → **Run**.
 3. Buka **Project Settings → API**, salin *Project URL* dan *anon public key* ke `assets/config.js`.
-4. **Authentication → URL Configuration**: isi *Site URL* dengan alamat web (mis. `https://syafrizalocean.github.io/web-pencatatan-penjualan/`).
-   Jika tidak ingin konfirmasi email, matikan **Authentication → Providers → Email → Confirm email**.
-5. Di GitHub: **Settings → Pages → Deploy from a branch → `main` / root**.
-6. Buka web, daftar akun, lalu (opsional) matikan pendaftaran baru di **Authentication → Providers → Email → Enable sign ups** agar orang lain tidak bisa mendaftar.
+4. **Authentication → URL Configuration**: isi *Site URL* dengan alamat web (mis. `https://syafrizalocean.github.io/web-pencatatan-penjualan/`) dan tambahkan alamat yang sama di *Redirect URLs*.
+5. **Email** — penting untuk pengguna umum. Server email bawaan Supabase hanya mengirim ke anggota tim project (maks. 2 email/jam), jadi orang lain tidak akan menerima email konfirmasi atau lupa sandi. Pilih salah satu:
+   - **Paling mudah:** matikan **Authentication → Sign In / Providers → Email → Confirm email**. Pendaftaran langsung aktif tanpa email. Fitur *Lupa kata sandi* tetap butuh langkah berikutnya.
+   - **Lengkap:** pasang SMTP sendiri (mis. Brevo atau Resend, ada paket gratis) di **Authentication → Emails → SMTP Settings**. Setelah itu email konfirmasi dan lupa sandi terkirim ke siapa saja.
+6. Di GitHub: **Settings → Pages → Deploy from a branch → `main` / root**.
 
 ## Struktur
 | File | Isi |
