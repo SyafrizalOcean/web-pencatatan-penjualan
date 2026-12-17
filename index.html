@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14532d">
+<title>Pembukuan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<header class="top">
+  <a href="#buku" class="brand"><span class="logo">Rp</span><span id="appName">Pembukuan</span></a>
+  <nav id="topNav" hidden>
+    <a href="#buku" data-nav="buku">Buku</a>
+    <a href="#pengaturan" data-nav="pengaturan">Pengaturan</a>
+    <button class="link" id="btnLogout">Keluar</button>
+  </nav>
+</header>
+<div id="demoBar" class="demo-bar" hidden>
+  Mode demo: data hanya tersimpan di browser ini. Isi <code>assets/config.js</code> agar tersimpan online.
+</div>
+
+<main>
+  <!-- LOGIN -->
+  <section id="vLogin" class="view narrow" hidden>
+    <div class="card pad">
+      <h1>Masuk</h1>
+      <p class="muted">Catat pengeluaran dan pembayaran proyek, lalu kirim tagihan ke pelanggan.</p>
+      <form id="fLogin" class="stack">
+        <label>Email<input type="email" name="email" required autocomplete="email"></label>
+        <label>Kata sandi<input type="password" name="pass" required minlength="6" autocomplete="current-password"></label>
+        <button class="btn primary" type="submit">Masuk</button>
+        <button class="btn" type="button" id="btnSignup">Daftar akun baru</button>
+        <p id="loginMsg" class="msg"></p>
+      </form>
+    </div>
+  </section>
+
+  <!-- DAFTAR BUKU -->
+  <section id="vBooks" class="view" hidden>
+    <div class="head-row">
+      <div>
+        <h1>Buku pembukuan</h1>
+        <p class="muted">Satu buku untuk satu proyek atau satu pelanggan.</p>
+      </div>
+      <button class="btn primary" id="btnNewBook">+ Buku baru</button>
+    </div>
+    <div id="sumAll" class="stats"></div>
+    <div id="bookList" class="book-grid"></div>
+    <details class="archived" id="archWrap" hidden>
+      <summary>Buku diarsipkan</summary>
+      <div id="bookArch" class="book-grid"></div>
+    </details>
+  </section>
+
+  <!-- ISI BUKU -->
+  <section id="vBook" class="view" hidden>
+    <a href="#buku" class="back">&larr; Semua buku</a>
+    <div class="head-row">
+      <div>
+        <h1 id="bkTitle"></h1>
+        <p class="muted" id="bkSub"></p>
+      </div>
+      <div class="actions">
+        <button class="btn" id="btnEditBook">Ubah buku</button>
+        <div class="menu">
+          <button class="btn" id="btnMore">Lainnya &#9662;</button>
+          <div class="menu-list" id="moreList" hidden>
+            <button id="btnImport">Impor dari Excel</button>
+            <button id="btnExport">Unduh Excel</button>
+            <button id="btnPrint">Cetak / PDF tagihan</button>
+          </div>
+        </div>
+        <button class="btn primary" id="btnAdd">+ Catat</button>
+      </div>
+    </div>
+
+    <div id="bkStats" class="stats"></div>
+
+    <div class="filters">
+      <input type="search" id="fq" placeholder="Cari nama barang / keterangan">
+      <label class="inline">Dari <input type="date" id="fFrom"></label>
+      <label class="inline">Sampai <input type="date" id="fTo"></label>
+      <select id="fType">
+        <option value="">Semua</option>
+        <option value="d">Pengeluaran saja</option>
+        <option value="k">Uang masuk saja</option>
+      </select>
+    </div>
+
+    <div class="table-wrap card">
+      <table class="ledger" id="ledger">
+        <thead>
+          <tr>
+            <th class="n">No</th><th>Tanggal</th><th>Nama barang / uraian</th>
+            <th class="r">Unit</th><th class="r">Harga satuan</th>
+            <th class="r">Debit</th><th class="r">Kredit</th><th class="r">Saldo</th><th>Ket</th><th></th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+        <tfoot></tfoot>
+      </table>
+      <div id="emptyBook" class="empty" hidden>
+        Belum ada catatan. Tekan <b>+ Catat</b>, atau impor file Excel lama lewat menu <b>Lainnya</b>.
+      </div>
+    </div>
+    <p class="hint">Debit = uang keluar (belanja, ongkir, fee). Kredit = uang masuk (deposit, pembayaran). Saldo minus = sisa yang belum dibayar.</p>
+  </section>
+
+  <!-- PENGATURAN -->
+  <section id="vSettings" class="view narrow" hidden>
+    <h1>Pengaturan</h1>
+    <form id="fProfile" class="card pad stack">
+      <p class="muted">Dipakai sebagai kop pada tagihan yang dicetak.</p>
+      <label>Nama usaha<input name="usaha" placeholder="Contoh: Andhu Net"></label>
+      <label>Alamat<input name="alamat"></label>
+      <label>No. HP / WhatsApp<input name="telp"></label>
+      <label>Rekening pembayaran<textarea name="rekening" rows="2" placeholder="Contoh: BSI 1234567890 a.n. Andhu"></textarea></label>
+      <button class="btn primary" type="submit">Simpan</button>
+      <p class="msg" id="profMsg"></p>
+    </form>
+    <div class="card pad stack" id="demoTools" hidden>
+      <h2>Data demo</h2>
+      <p class="muted">Data tersimpan di browser ini. Hapus semua untuk mulai dari awal.</p>
+      <button class="btn danger" id="btnWipe">Hapus semua data demo</button>
+    </div>
+  </section>
+</main>
+
+<!-- FORM CATATAN -->
+<dialog id="dEntry" class="dlg">
+  <form method="dialog" id="fEntry" class="stack">
+    <h2 id="entryTitle">Catat transaksi</h2>
+    <div class="seg" role="radiogroup">
+      <label><input type="radio" name="jenis" value="d" checked><span>Uang keluar (Debit)</span></label>
+      <label><input type="radio" name="jenis" value="k"><span>Uang masuk (Kredit)</span></label>
+    </div>
+    <label>Tanggal<input type="date" name="tgl"></label>
+    <label>Nama barang / uraian<input name="uraian" required list="uraianList" autocomplete="off"></label>
+    <datalist id="uraianList"></datalist>
+    <div class="row2">
+      <label><span class="lt">Unit <small>(opsional)</small></span><input name="unit" inputmode="decimal"></label>
+      <label><span class="lt">Harga satuan <small>(opsional)</small></span><input name="harga" inputmode="numeric" class="money"></label>
+    </div>
+    <label>Jumlah (Rp)<input name="jumlah" inputmode="numeric" class="money big" required></label>
+    <p class="hint" id="autoHint" hidden>Jumlah dihitung otomatis dari unit &times; harga satuan.</p>
+    <label><span class="lt">Keterangan <small>(opsional)</small></span><input name="ket"></label>
+    <div class="dlg-actions">
+      <button class="btn danger" type="button" id="btnDelEntry" hidden>Hapus</button>
+      <span class="grow"></span>
+      <button class="btn" value="cancel" formnovalidate>Batal</button>
+      <button class="btn primary" id="btnSaveEntry" value="ok">Simpan</button>
+    </div>
+    <label class="check" id="keepWrap"><input type="checkbox" id="keepOpen"> Simpan lalu catat lagi</label>
+  </form>
+</dialog>
+
+<!-- FORM BUKU -->
+<dialog id="dBook" class="dlg">
+  <form method="dialog" id="fBook" class="stack">
+    <h2 id="bookDlgTitle">Buku baru</h2>
+    <label>Nama buku<input name="name" required placeholder="Contoh: Pembukuan WiFi Padang"></label>
+    <label>Pelanggan / pihak yang ditagih<input name="client" placeholder="Opsional"></label>
+    <label>Catatan<textarea name="note" rows="2"></textarea></label>
+    <label class="check" id="archLbl" hidden><input type="checkbox" name="archived"> Arsipkan buku ini (sudah selesai)</label>
+    <div class="dlg-actions">
+      <button class="btn danger" type="button" id="btnDelBook" hidden>Hapus buku</button>
+      <span class="grow"></span>
+      <button class="btn" value="cancel" formnovalidate>Batal</button>
+      <button class="btn primary" value="ok">Simpan</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- IMPOR -->
+<dialog id="dImport" class="dlg wide">
+  <form method="dialog" class="stack" id="fImport">
+    <h2>Impor dari Excel</h2>
+    <p class="muted">Pilih file Excel (.xlsx/.xls/.csv) dengan kolom TANGGAL, NAMA BARANG, UNIT, HRG SATUAN, DEBIT, KREDIT, KET. Baris judul dicari otomatis.</p>
+    <input type="file" id="impFile" accept=".xlsx,.xls,.csv">
+    <label id="impSheetWrap" hidden>Sheet<select id="impSheet"></select></label>
+    <div id="impPreview"></div>
+    <div class="dlg-actions">
+      <span class="grow"></span>
+      <button class="btn" value="cancel" formnovalidate>Batal</button>
+      <button class="btn primary" id="btnDoImport" type="button" disabled>Impor</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- KONFIRMASI -->
+<dialog id="dConfirm" class="dlg">
+  <form method="dialog" class="stack">
+    <p id="confirmText"></p>
+    <div class="dlg-actions">
+      <span class="grow"></span>
+      <button class="btn" value="no">Batal</button>
+      <button class="btn danger" value="yes" id="confirmYes">Hapus</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" class="toast" hidden></div>
+
+<!-- AREA CETAK TAGIHAN -->
+<div id="printArea" aria-hidden="true"></div>
+
+<script src="assets/config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

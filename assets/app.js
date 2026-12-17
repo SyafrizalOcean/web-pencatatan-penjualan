@@ -1,0 +1,668 @@
+/* Web Pembukuan — vanilla JS, tanpa build.
+ * Data: Supabase (online) atau localStorage (mode demo, jika SUPABASE_URL kosong).
+ */
+(() => {
+'use strict';
+
+const CFG = window.CONFIG || {};
+const DEMO = !CFG.SUPABASE_URL;
+const XLSX_URL = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+
+/* ---------- Format ---------- */
+const BULAN = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+const num = n => (n < 0 ? '-' : '') + Math.abs(Math.round(n || 0)).toLocaleString('id-ID');
+const rp = n => (n < 0 ? '-Rp ' : 'Rp ') + Math.abs(Math.round(n || 0)).toLocaleString('id-ID');
+const fdate = s => {
+  if (!s) return '';
+  const [y, m, d] = s.split('-').map(Number);
+  return `${String(d).padStart(2, '0')} ${BULAN[m - 1]} ${y}`;
+};
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const digits = s => Number(String(s ?? '').replace(/[^\d]/g, '')) || 0;
+const parseUnit = s => {
+  const t = String(s ?? '').trim().replace(/\./g, '').replace(',', '.');
+  return t === '' || isNaN(+t) ? null : +t;
+};
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + Math.random().toString(36).slice(2));
+const sortEntries = arr => arr.sort((a, b) =>
+  (a.tgl || '').localeCompare(b.tgl || '') || (a.urut || 0) - (b.urut || 0));
+
+function toast(msg, ms = 2600) {
+  const t = $('#toast');
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
+}
+function confirmBox(text, yes = 'Hapus') {
+  const d = $('#dConfirm');
+  $('#confirmText').textContent = text;
+  $('#confirmYes').textContent = yes;
+  d.returnValue = '';
+  d.showModal();
+  return new Promise(res => d.addEventListener('close', () => res(d.returnValue === 'yes'), { once: true }));
+}
+
+/* ---------- Penyimpanan ---------- */
+const LSKEY = 'pembukuanDemo_v1';
+const Demo = {
+  _d: null,
+  get d() {
+    if (!this._d) {
+      try { this._d = JSON.parse(localStorage.getItem(LSKEY)); } catch { this._d = null; }
+      this._d ||= { books: [], entries: [], profile: {} };
+    }
+    return this._d;
+  },
+  save() { localStorage.setItem(LSKEY, JSON.stringify(this._d)); },
+  async session() { return { user: { email: 'demo' } }; },
+  async books() { return this.d.books.slice(); },
+  async allTotals() { return this.d.entries.map(({ book_id, debit, kredit, tgl }) => ({ book_id, debit, kredit, tgl })); },
+  async entries(bookId) { return this.d.entries.filter(e => e.book_id === bookId).map(e => ({ ...e })); },
+  async saveBook(b) {
+    if (b.id) Object.assign(this.d.books.find(x => x.id === b.id), b);
+    else this.d.books.push({ ...b, id: uid(), created_at: new Date().toISOString() });
+    this.save();
+  },
+  async delBook(id) {
+    this.d.books = this.d.books.filter(b => b.id !== id);
+    this.d.entries = this.d.entries.filter(e => e.book_id !== id);
+    this.save();
+  },
+  async saveEntry(e) {
+    if (e.id) Object.assign(this.d.entries.find(x => x.id === e.id), e);
+    else this.d.entries.push({ ...e, id: uid() });
+    this.save();
+  },
+  async insertEntries(rows) { rows.forEach(r => this.d.entries.push({ ...r, id: uid() })); this.save(); },
+  async delEntry(id) { this.d.entries = this.d.entries.filter(e => e.id !== id); this.save(); },
+  async profile() { return { ...this.d.profile }; },
+  async saveProfile(p) { this.d.profile = p; this.save(); },
+};
+
+let sb = null;
+const Cloud = {
+  async session() { return (await sb.auth.getSession()).data.session; },
+  async q(p) { const { data, error } = await p; if (error) throw error; return data; },
+  async all(build) { // ambil semua baris (batas Supabase 1.000 per permintaan)
+    const out = [];
+    for (let i = 0; ; i += 1000) {
+      const part = await this.q(build().range(i, i + 999));
+      out.push(...part);
+      if (part.length < 1000) return out;
+    }
+  },
+  books() { return this.q(sb.from('books').select('*').order('created_at')); },
+  allTotals() { return this.all(() => sb.from('entries').select('book_id,debit,kredit,tgl').order('id')); },
+  entries(bookId) { return this.all(() => sb.from('entries').select('*').eq('book_id', bookId).order('tgl').order('urut')); },
+  async saveBook(b) {
+    const row = { name: b.name, client: b.client, note: b.note, archived: !!b.archived };
+    if (b.id) await this.q(sb.from('books').update(row).eq('id', b.id));
+    else await this.q(sb.from('books').insert(row));
+  },
+  delBook(id) { return this.q(sb.from('books').delete().eq('id', id)); },
+  async saveEntry(e) {
+    const { id, ...row } = e;
+    if (id) await this.q(sb.from('entries').update(row).eq('id', id));
+    else await this.q(sb.from('entries').insert(row));
+  },
+  async insertEntries(rows) {
+    for (let i = 0; i < rows.length; i += 500) await this.q(sb.from('entries').insert(rows.slice(i, i + 500)));
+  },
+  delEntry(id) { return this.q(sb.from('entries').delete().eq('id', id)); },
+  async profile() { return (await this.q(sb.from('profiles').select('*').maybeSingle())) || {}; },
+  async saveProfile(p) {
+    const { owner, updated_at, ...row } = p;
+    await this.q(sb.from('profiles').upsert({ ...row, updated_at: new Date().toISOString() }));
+  },
+};
+const DB = DEMO ? Demo : Cloud;
+
+/* ---------- State ---------- */
+const S = { book: null, entries: [], books: [], profile: {}, editing: null, editingBook: null };
+
+/* ---------- Router ---------- */
+const VIEWS = ['vLogin', 'vBooks', 'vBook', 'vSettings'];
+function show(id) {
+  VIEWS.forEach(v => ($('#' + v).hidden = v !== id));
+  $('#topNav').hidden = id === 'vLogin';
+  $('#btnLogout').hidden = DEMO;
+  $$('#topNav a').forEach(a => a.classList.toggle('on',
+    (a.dataset.nav === 'buku' && (id === 'vBooks' || id === 'vBook')) || (a.dataset.nav === 'pengaturan' && id === 'vSettings')));
+  window.scrollTo(0, 0);
+}
+async function route() {
+  if (!DEMO && !(await DB.session())) { show('vLogin'); return; }
+  const h = location.hash.replace(/^#/, '');
+  try {
+    if (h.startsWith('buku/')) await openBook(h.slice(5));
+    else if (h === 'pengaturan') await openSettings();
+    else await openBooks();
+  } catch (err) { console.error(err); toast('Gagal memuat data: ' + (err.message || err)); }
+}
+
+/* ---------- Ringkasan ---------- */
+function totals(rows) {
+  let debit = 0, kredit = 0;
+  rows.forEach(r => { debit += +r.debit || 0; kredit += +r.kredit || 0; });
+  return { debit, kredit, saldo: kredit - debit };
+}
+function saldoLabel(s) {
+  if (s < 0) return 'Sisa tagihan (belum dibayar)';
+  if (s > 0) return 'Saldo lebih / sisa deposit';
+  return 'Lunas';
+}
+
+/* ---------- Daftar buku ---------- */
+async function openBooks() {
+  const [books, tot] = await Promise.all([DB.books(), DB.allTotals()]);
+  S.books = books;
+  const by = {};
+  tot.forEach(r => {
+    const t = (by[r.book_id] ||= { debit: 0, kredit: 0, n: 0, last: '' });
+    t.debit += +r.debit || 0; t.kredit += +r.kredit || 0; t.n++;
+    if ((r.tgl || '') > t.last) t.last = r.tgl;
+  });
+  const card = b => {
+    const t = by[b.id] || { debit: 0, kredit: 0, n: 0, last: '' };
+    const s = t.kredit - t.debit;
+    return `<a class="book" href="#buku/${b.id}">
+      <h3>${esc(b.name)}</h3>
+      <div class="cl">${b.client ? esc(b.client) : '&nbsp;'}</div>
+      <div class="bal"><span class="lbl">${saldoLabel(s)}</span><span class="amt ${s < 0 ? 'neg' : s > 0 ? 'pos' : ''}">${rp(s)}</span></div>
+      <div class="meta">${t.n} catatan${t.last ? ' · terakhir ' + fdate(t.last) : ''}</div>
+    </a>`;
+  };
+  const active = books.filter(b => !b.archived), arch = books.filter(b => b.archived);
+  $('#bookList').innerHTML = active.length ? active.map(card).join('')
+    : `<div class="card empty" style="grid-column:1/-1">Belum ada buku. Tekan <b>+ Buku baru</b> untuk mulai, misalnya "Pembukuan WiFi Padang".</div>`;
+  $('#archWrap').hidden = !arch.length;
+  $('#bookArch').innerHTML = arch.map(card).join('');
+
+  let owed = 0, spent = 0, paid = 0;
+  active.forEach(b => {
+    const t = by[b.id]; if (!t) return;
+    spent += t.debit; paid += t.kredit;
+    if (t.kredit - t.debit < 0) owed += t.debit - t.kredit;
+  });
+  $('#sumAll').innerHTML = active.length ? `
+    <div class="stat main ${owed > 0 ? 'neg' : 'pos'}"><div class="k">Total sisa tagihan</div><div class="v ${owed > 0 ? 'neg' : ''}">${rp(owed)}</div><div class="s">dari ${active.length} buku aktif</div></div>
+    <div class="stat out"><div class="k">Total uang keluar</div><div class="v">${rp(spent)}</div></div>
+    <div class="stat in"><div class="k">Total uang masuk</div><div class="v">${rp(paid)}</div></div>` : '';
+  show('vBooks');
+}
+
+/* ---------- Isi buku ---------- */
+async function openBook(id) {
+  if (!S.books.length) S.books = await DB.books();
+  S.book = S.books.find(b => b.id === id);
+  if (!S.book) { location.hash = '#buku'; return; }
+  S.entries = sortEntries(await DB.entries(id));
+  $('#bkTitle').textContent = S.book.name;
+  $('#bkSub').textContent = [S.book.client && 'Pelanggan: ' + S.book.client, S.book.note].filter(Boolean).join(' · ');
+  renderBook();
+  show('vBook');
+}
+
+function filtered() {
+  const q = $('#fq').value.trim().toLowerCase();
+  const from = $('#fFrom').value, to = $('#fTo').value, type = $('#fType').value;
+  return S.withSaldo.filter(e =>
+    (!q || (e.uraian + ' ' + (e.ket || '')).toLowerCase().includes(q)) &&
+    (!from || (e.tgl && e.tgl >= from)) &&
+    (!to || (e.tgl && e.tgl <= to)) &&
+    (!type || (type === 'd' ? +e.debit > 0 : +e.kredit > 0)));
+}
+
+function renderBook() {
+  let saldo = 0;
+  S.withSaldo = S.entries.map((e, i) => { saldo += (+e.kredit || 0) - (+e.debit || 0); return { ...e, no: i + 1, saldo }; });
+  const t = totals(S.entries);
+  $('#bkStats').innerHTML = `
+    <div class="stat main ${t.saldo < 0 ? 'neg' : 'pos'}"><div class="k">${saldoLabel(t.saldo)}</div><div class="v ${t.saldo < 0 ? 'neg' : t.saldo > 0 ? 'pos' : ''}">${rp(t.saldo)}</div><div class="s">${S.entries.length} catatan</div></div>
+    <div class="stat out"><div class="k">Total uang keluar (debit)</div><div class="v">${rp(t.debit)}</div></div>
+    <div class="stat in"><div class="k">Total uang masuk (kredit)</div><div class="v">${rp(t.kredit)}</div></div>`;
+
+  const rows = filtered();
+  const isFiltered = rows.length !== S.withSaldo.length;
+  $('#ledger tbody').innerHTML = rows.map(e => {
+    const d = +e.debit || 0, k = +e.kredit || 0;
+    const calc = e.unit != null && e.harga != null && e.unit !== '' && e.harga !== '' ? `${num(e.unit)} × ${num(e.harga)}` : '';
+    return `<tr data-id="${e.id}" class="${k > 0 && !d ? 'kredit' : ''}">
+      <td class="n">${e.no}</td>
+      <td class="date">${fdate(e.tgl)}</td>
+      <td class="uraian">${esc(e.uraian)}</td>
+      <td class="num unit-col">${e.unit != null && e.unit !== '' ? num(e.unit) : ''}</td>
+      <td class="num harga-col">${e.harga != null && e.harga !== '' ? num(e.harga) : ''}</td>
+      <td class="num ${d ? 'd amt' : 'empty-amt'}">${d ? (innerWidth <= 760 ? '-' : '') + num(d) : ''}</td>
+      <td class="num ${k ? 'k amt' : 'empty-amt'}">${k ? (innerWidth <= 760 ? '+' : '') + num(k) : ''}</td>
+      <td class="num saldo ${e.saldo < 0 ? 'neg' : ''}">${num(e.saldo)}</td>
+      <td class="ket"${calc ? ` data-calc="${calc}"` : ''}>${esc(e.ket)}</td>
+      <td class="edit" title="Ubah">&#9998;</td>
+    </tr>`;
+  }).join('');
+  const ft = totals(rows);
+  $('#ledger tfoot').innerHTML = rows.length ? `<tr>
+      <td></td><td colspan="4">${isFiltered ? `Jumlah (${rows.length} baris tersaring)` : 'Jumlah'}</td>
+      <td class="num d">${num(ft.debit)}</td><td class="num k">${num(ft.kredit)}</td>
+      <td class="num ${ft.saldo < 0 ? 'neg' : ''}">${isFiltered ? '' : num(ft.saldo)}</td><td colspan="2"></td></tr>` : '';
+  $('#emptyBook').hidden = rows.length > 0;
+  $('#emptyBook').innerHTML = S.entries.length
+    ? 'Tidak ada catatan yang cocok dengan filter.'
+    : 'Belum ada catatan. Tekan <b>+ Catat</b>, atau impor file Excel lama lewat menu <b>Lainnya</b>.';
+  $('#uraianList').innerHTML = [...new Set(S.entries.map(e => e.uraian))].slice(-200).map(u => `<option value="${esc(u)}">`).join('');
+}
+
+['#fq', '#fFrom', '#fTo', '#fType'].forEach(s => $(s).addEventListener('input', () => S.book && renderBook()));
+addEventListener('resize', () => { clearTimeout(renderBook._t); renderBook._t = setTimeout(() => !$('#vBook').hidden && renderBook(), 200); });
+$('#ledger tbody').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-id]');
+  if (tr) openEntry(S.entries.find(x => x.id === tr.dataset.id));
+});
+
+/* ---------- Form catatan ---------- */
+const fE = $('#fEntry');
+function fmtMoneyInput(inp) {
+  const n = digits(inp.value);
+  inp.value = n ? n.toLocaleString('id-ID') : '';
+}
+$$('input.money').forEach(i => i.addEventListener('input', () => fmtMoneyInput(i)));
+function autoJumlah() {
+  const u = parseUnit(fE.unit.value), h = digits(fE.harga.value);
+  const auto = u != null && h > 0;
+  $('#autoHint').hidden = !auto;
+  if (auto) fE.jumlah.value = Math.round(u * h).toLocaleString('id-ID');
+}
+fE.unit.addEventListener('input', autoJumlah);
+fE.harga.addEventListener('input', autoJumlah);
+
+function openEntry(e) {
+  S.editing = e || null;
+  fE.reset();
+  $('#entryTitle').textContent = e ? 'Ubah catatan' : 'Catat transaksi';
+  $('#btnDelEntry').hidden = !e;
+  $('#keepWrap').hidden = !!e;
+  $('#autoHint').hidden = true;
+  if (e) {
+    const k = +e.kredit > 0 && !(+e.debit > 0);
+    fE.jenis.value = k ? 'k' : 'd';
+    fE.tgl.value = e.tgl || '';
+    fE.uraian.value = e.uraian;
+    fE.unit.value = e.unit != null ? String(e.unit).replace('.', ',') : '';
+    fE.harga.value = e.harga ? (+e.harga).toLocaleString('id-ID') : '';
+    fE.jumlah.value = (k ? +e.kredit : +e.debit).toLocaleString('id-ID');
+    fE.ket.value = e.ket || '';
+  } else {
+    const last = S.entries[S.entries.length - 1];
+    fE.tgl.value = today() >= (last?.tgl || '') ? today() : last.tgl;
+    $('#keepOpen').checked = !!openEntry._keep;
+  }
+  $('#dEntry').showModal();
+  if (!e) fE.uraian.focus();
+}
+
+fE.addEventListener('submit', async ev => {
+  if (ev.submitter && ev.submitter.value === 'cancel') return;
+  ev.preventDefault();
+  const jumlah = digits(fE.jumlah.value);
+  if (!fE.uraian.value.trim()) { fE.uraian.focus(); return; }
+  if (!jumlah) { toast('Jumlah belum diisi'); fE.jumlah.focus(); return; }
+  const k = fE.jenis.value === 'k';
+  const row = {
+    book_id: S.book.id,
+    tgl: fE.tgl.value || null,
+    uraian: fE.uraian.value.trim(),
+    unit: parseUnit(fE.unit.value),
+    harga: digits(fE.harga.value) || null,
+    debit: k ? 0 : jumlah,
+    kredit: k ? jumlah : 0,
+    ket: fE.ket.value.trim() || null,
+  };
+  if (S.editing) row.id = S.editing.id;
+  else row.urut = Date.now();
+  const btn = $('#btnSaveEntry'); btn.disabled = true;
+  try {
+    await DB.saveEntry(row);
+    S.entries = sortEntries(await DB.entries(S.book.id));
+    renderBook();
+    toast(S.editing ? 'Catatan diubah' : 'Tersimpan');
+    openEntry._keep = !S.editing && $('#keepOpen').checked;
+    if (openEntry._keep) {
+      const tgl = fE.tgl.value, jenis = fE.jenis.value;
+      fE.reset(); fE.tgl.value = tgl; fE.jenis.value = jenis; $('#keepOpen').checked = true;
+      $('#autoHint').hidden = true; fE.uraian.focus();
+    } else $('#dEntry').close();
+  } catch (err) { toast('Gagal menyimpan: ' + err.message); }
+  finally { btn.disabled = false; }
+});
+$('#btnDelEntry').addEventListener('click', async () => {
+  const e = S.editing; if (!e) return;
+  $('#dEntry').close();
+  if (!(await confirmBox(`Hapus catatan "${e.uraian}" (${rp(+e.debit || +e.kredit)})?`))) return;
+  await DB.delEntry(e.id);
+  S.entries = S.entries.filter(x => x.id !== e.id);
+  renderBook(); toast('Catatan dihapus');
+});
+$('#btnAdd').addEventListener('click', () => openEntry());
+
+/* ---------- Form buku ---------- */
+const fB = $('#fBook');
+function openBookForm(b) {
+  S.editingBook = b || null;
+  fB.reset();
+  $('#bookDlgTitle').textContent = b ? 'Ubah buku' : 'Buku baru';
+  $('#btnDelBook').hidden = !b;
+  $('#archLbl').hidden = !b;
+  if (b) { fB.name.value = b.name; fB.client.value = b.client || ''; fB.note.value = b.note || ''; fB.archived.checked = !!b.archived; }
+  $('#dBook').showModal();
+}
+fB.addEventListener('submit', async ev => {
+  if (ev.submitter && ev.submitter.value === 'cancel') return;
+  ev.preventDefault();
+  const b = { name: fB.name.value.trim(), client: fB.client.value.trim() || null, note: fB.note.value.trim() || null, archived: fB.archived.checked };
+  if (!b.name) return;
+  if (S.editingBook) b.id = S.editingBook.id;
+  try {
+    await DB.saveBook(b);
+    $('#dBook').close();
+    S.books = await DB.books();
+    if (b.id) { toast('Buku diubah'); route(); }
+    else {
+      const nb = S.books.filter(x => x.name === b.name).pop();
+      location.hash = nb ? '#buku/' + nb.id : '#buku';
+    }
+  } catch (err) { toast('Gagal menyimpan: ' + err.message); }
+});
+$('#btnDelBook').addEventListener('click', async () => {
+  const b = S.editingBook; if (!b) return;
+  $('#dBook').close();
+  const n = S.book && S.book.id === b.id ? S.entries.length : 0;
+  if (!(await confirmBox(`Hapus buku "${b.name}" beserta ${n} catatannya? Tindakan ini tidak bisa dibatalkan.`, 'Hapus buku'))) return;
+  await DB.delBook(b.id);
+  S.books = await DB.books();
+  toast('Buku dihapus'); location.hash = '#buku';
+});
+$('#btnNewBook').addEventListener('click', () => openBookForm());
+$('#btnEditBook').addEventListener('click', () => openBookForm(S.book));
+
+/* ---------- Menu Lainnya ---------- */
+$('#btnMore').addEventListener('click', e => { e.stopPropagation(); $('#moreList').hidden = !$('#moreList').hidden; });
+document.addEventListener('click', () => ($('#moreList').hidden = true));
+
+/* ---------- Excel ---------- */
+function loadXLSX() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  return loadXLSX._p ||= new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = XLSX_URL; s.onload = () => res(window.XLSX);
+    s.onerror = () => { loadXLSX._p = null; rej(new Error('Pustaka Excel gagal dimuat. Periksa koneksi internet.')); };
+    document.head.appendChild(s);
+  });
+}
+
+const BLN = { jan: 1, feb: 2, peb: 2, mar: 3, apr: 4, mei: 5, may: 5, jun: 6, jul: 7, agu: 8, agt: 8, aug: 8, sep: 9, okt: 10, oct: 10, nov: 11, nop: 11, des: 12, dec: 12 };
+const ymd = (y, m, d) => (y > 1900 && m >= 1 && m <= 12 && d >= 1 && d <= 31)
+  ? `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` : null;
+function cellDate(v) {
+  if (v === '' || v == null) return null;
+  if (typeof v === 'number' && v > 20000 && v < 80000) { // serial tanggal Excel
+    const d = new Date(Math.round((v - 25569) * 86400000));
+    return ymd(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+  }
+  const s = String(v).trim().toLowerCase();
+  let m;
+  if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return ymd(+m[1], +m[2], +m[3]);
+  if ((m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/))) return ymd(+m[3] < 100 ? 2000 + +m[3] : +m[3], +m[2], +m[1]);
+  if ((m = s.match(/^(\d{1,2})[\s\-]+([a-z]+)[\s\-]+(\d{2,4})$/)) && BLN[m[2].slice(0, 3)])
+    return ymd(+m[3] < 100 ? 2000 + +m[3] : +m[3], BLN[m[2].slice(0, 3)], +m[1]);
+  return null;
+}
+function cellMoney(v) {
+  if (typeof v === 'number') return Math.round(v);
+  const s = String(v ?? '').trim();
+  if (!s || /^(rp\.?)?\s*-?\s*$/i.test(s)) return 0;
+  const neg = /^-|\(-?/.test(s.replace(/rp\.?\s*/i, ''));
+  const n = Number(s.replace(/,\d{1,2}$/, '').replace(/[^\d]/g, '')) || 0;
+  return neg ? -n : n;
+}
+function cellNum(v) {
+  if (typeof v === 'number') return v;
+  const s = String(v ?? '').trim();
+  if (!s) return null;
+  const n = parseUnit(s.replace(/[^\d.,-]/g, ''));
+  return n;
+}
+
+function parseSheet(XLSX, ws) {
+  const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
+  const norm = v => String(v).toLowerCase().replace(/\s+/g, ' ').trim();
+  let hr = -1, col = {};
+  for (let r = 0; r < Math.min(aoa.length, 40); r++) {
+    const cells = aoa[r].map(norm);
+    if (cells.some(c => c.includes('tanggal') || c === 'tgl') && cells.some(c => c.includes('debit') || c.includes('kredit'))) {
+      hr = r;
+      cells.forEach((c, i) => {
+        if (col.tgl == null && (c.includes('tanggal') || c === 'tgl')) col.tgl = i;
+        else if (col.uraian == null && /(nama|barang|uraian|keterangan transaksi|deskripsi)/.test(c)) col.uraian = i;
+        else if (col.unit == null && /^(unit|qty|jumlah unit|jml|vol)/.test(c)) col.unit = i;
+        else if (col.harga == null && /(harga|hrg)/.test(c)) col.harga = i;
+        else if (col.debit == null && c.includes('debit')) col.debit = i;
+        else if (col.kredit == null && c.includes('kredit')) col.kredit = i;
+        else if (col.saldo == null && c.includes('saldo')) col.saldo = i;
+        else if (col.ket == null && /^(ket|keterangan|catatan)/.test(c)) col.ket = i;
+      });
+      break;
+    }
+  }
+  if (hr < 0 || col.uraian == null) throw new Error('Baris judul (TANGGAL, NAMA BARANG, DEBIT, KREDIT) tidak ditemukan di sheet ini.');
+  const rows = []; let lastDate = null, prev = 0;
+  rows.flipped = 0;
+  for (let r = hr + 1; r < aoa.length; r++) {
+    const a = aoa[r];
+    const uraian = String(a[col.uraian] ?? '').trim();
+    let debit = col.debit != null ? cellMoney(a[col.debit]) : 0;
+    let kredit = col.kredit != null ? cellMoney(a[col.kredit]) : 0;
+    if (debit < 0) { kredit += -debit; debit = 0; }
+    if (kredit < 0) { debit += -kredit; kredit = 0; }
+    if (!uraian && !debit && !kredit) continue;
+    // Ikuti kolom SALDO di Excel: jika saldo di Excel justru BERTAMBAH oleh angka di kolom
+    // debit (mis. DEPOSIT), baris itu sebenarnya uang masuk -> pindahkan ke kredit.
+    const sv = col.saldo != null && a[col.saldo] !== '' ? cellMoney(a[col.saldo]) : null;
+    if (sv != null) {
+      const asIs = prev - debit + kredit, swapped = prev + debit - kredit;
+      if (Math.abs(sv - asIs) > 1 && Math.abs(sv - swapped) <= 1) { [debit, kredit] = [kredit, debit]; rows.flipped++; }
+      prev = sv;
+    } else prev = prev - debit + kredit;
+    const tgl = col.tgl != null ? cellDate(a[col.tgl]) : null;
+    if (tgl) lastDate = tgl;
+    rows.push({
+      tgl: tgl || lastDate,
+      uraian: uraian || (kredit ? 'Pembayaran' : 'Pengeluaran'),
+      unit: col.unit != null ? cellNum(a[col.unit]) : null,
+      harga: col.harga != null ? (cellMoney(a[col.harga]) || null) : null,
+      debit, kredit,
+      ket: col.ket != null ? (String(a[col.ket] ?? '').trim() || null) : null,
+    });
+  }
+  return rows;
+}
+
+let IMP = { wb: null, rows: [] };
+function previewImport() {
+  const XLSX = window.XLSX;
+  const box = $('#impPreview');
+  try {
+    IMP.rows = parseSheet(XLSX, IMP.wb.Sheets[$('#impSheet').value]);
+  } catch (err) { IMP.rows = []; box.innerHTML = `<p class="msg err">${esc(err.message)}</p>`; $('#btnDoImport').disabled = true; return; }
+  const t = totals(IMP.rows);
+  let s = 0;
+  box.innerHTML = `<div class="imp-sum"><b>${IMP.rows.length} baris</b> ditemukan · Debit ${rp(t.debit)} · Kredit ${rp(t.kredit)} · Saldo akhir <b class="${t.saldo < 0 ? 'neg' : ''}">${rp(t.saldo)}</b>
+    ${IMP.rows.flipped ? `<br>${IMP.rows.flipped} baris (mis. deposit) tertulis di kolom DEBIT tetapi menambah saldo di Excel, jadi dicatat sebagai <b>uang masuk (kredit)</b> agar saldo sama dengan Excel.` : ''}
+    ${S.entries.length ? `<br>Baris ini akan <b>ditambahkan</b> ke ${S.entries.length} catatan yang sudah ada.` : ''}</div>
+    <table><thead><tr><th>Tanggal</th><th>Uraian</th><th>Unit</th><th>Harga</th><th>Debit</th><th>Kredit</th><th>Saldo</th><th>Ket</th></tr></thead><tbody>
+    ${IMP.rows.map(r => { s += r.kredit - r.debit; return `<tr><td>${fdate(r.tgl)}</td><td>${esc(r.uraian)}</td><td class="num">${r.unit ?? ''}</td><td class="num">${r.harga ? num(r.harga) : ''}</td><td class="num">${r.debit ? num(r.debit) : ''}</td><td class="num">${r.kredit ? num(r.kredit) : ''}</td><td class="num">${num(s)}</td><td>${esc(r.ket)}</td></tr>`; }).join('')}
+    </tbody></table>`;
+  $('#btnDoImport').disabled = !IMP.rows.length;
+}
+$('#btnImport').addEventListener('click', () => {
+  $('#fImport').reset(); $('#impPreview').innerHTML = ''; $('#impSheetWrap').hidden = true; $('#btnDoImport').disabled = true;
+  $('#dImport').showModal();
+  loadXLSX().catch(err => toast(err.message));
+});
+$('#impFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const XLSX = await loadXLSX();
+    IMP.wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+    const names = IMP.wb.SheetNames;
+    $('#impSheet').innerHTML = names.map(n => `<option>${esc(n)}</option>`).join('');
+    // pilih sheet pertama yang berisi baris judul
+    const ok = names.find(n => { try { return parseSheet(XLSX, IMP.wb.Sheets[n]).length; } catch { return false; } });
+    if (ok) $('#impSheet').value = ok;
+    $('#impSheetWrap').hidden = names.length < 2;
+    previewImport();
+  } catch (err) { $('#impPreview').innerHTML = `<p class="msg err">${esc(err.message)}</p>`; }
+});
+$('#impSheet').addEventListener('change', previewImport);
+$('#btnDoImport').addEventListener('click', async () => {
+  const base = Date.now();
+  const rows = IMP.rows.map((r, i) => ({ ...r, book_id: S.book.id, urut: base + i }));
+  $('#btnDoImport').disabled = true;
+  try {
+    await DB.insertEntries(rows);
+    $('#dImport').close();
+    S.entries = sortEntries(await DB.entries(S.book.id));
+    renderBook(); toast(`${rows.length} baris berhasil diimpor`);
+  } catch (err) { toast('Gagal impor: ' + err.message); $('#btnDoImport').disabled = false; }
+});
+
+$('#btnExport').addEventListener('click', async () => {
+  try {
+    const XLSX = await loadXLSX();
+    const aoa = [[S.book.name.toUpperCase()], [S.book.client ? 'Pelanggan: ' + S.book.client : ''], [],
+      ['NO', 'TANGGAL', 'NAMA BARANG', 'UNIT', 'HRG SATUAN', 'DEBIT', 'KREDIT', 'SALDO', 'KET']];
+    S.withSaldo.forEach(e => aoa.push([e.no, fdate(e.tgl), e.uraian, e.unit ?? '', e.harga ? +e.harga : '',
+      +e.debit || '', +e.kredit || '', e.saldo, e.ket || '']));
+    const t = totals(S.entries);
+    aoa.push(['', '', 'JUMLAH', '', '', t.debit, t.kredit, t.saldo, '']);
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [4, 12, 38, 6, 13, 14, 14, 15, 20].map(w => ({ wch: w }));
+    ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 8 } }];
+    const range = XLSX.utils.decode_range(ws['!ref']);
+    for (let r = 4; r <= range.e.r; r++) for (const c of [4, 5, 6, 7]) {
+      const cell = ws[XLSX.utils.encode_cell({ r, c })];
+      if (cell && cell.t === 'n') cell.z = '#,##0;-#,##0';
+    }
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Pembukuan');
+    XLSX.writeFile(wb, S.book.name.replace(/[^\w\s-]/g, '').trim() + '.xlsx');
+  } catch (err) { toast(err.message); }
+});
+
+/* ---------- Cetak tagihan ---------- */
+$('#btnPrint').addEventListener('click', async () => {
+  const p = await DB.profile().catch(() => ({}));
+  const from = $('#fFrom').value, to = $('#fTo').value;
+  const all = S.withSaldo;
+  const rows = all.filter(e => (!from || (e.tgl && e.tgl >= from)) && (!to || (e.tgl && e.tgl <= to)));
+  const before = from ? all.filter(e => e.tgl && e.tgl < from) : [];
+  const opening = before.length ? before[before.length - 1].saldo : 0;
+  const t = totals(rows);
+  const end = opening + t.saldo;
+  const period = from || to ? `${from ? fdate(from) : 'awal'} s.d. ${to ? fdate(to) : fdate(today())}` : 'Semua transaksi';
+  $('#printArea').innerHTML = `
+    <div class="inv-head">
+      <div><h1>${esc(p.usaha || CFG.APP_NAME || 'Pembukuan')}</h1>
+        <div class="who">${[p.alamat, p.telp].filter(Boolean).map(esc).join(' · ')}</div></div>
+      <div class="doc"><b>${end < 0 ? 'TAGIHAN' : 'REKAP PEMBUKUAN'}</b><br>Tanggal: ${fdate(today())}</div>
+    </div>
+    <div class="inv-meta">
+      <div>${S.book.client ? `Kepada: <b>${esc(S.book.client)}</b><br>` : ''}Perihal: <b>${esc(S.book.name)}</b></div>
+      <div style="text-align:right">Periode: ${period}</div>
+    </div>
+    <table class="inv-table">
+      <thead><tr><th>No</th><th>Tanggal</th><th>Nama barang / uraian</th><th class="r">Unit</th><th class="r">Harga satuan</th><th class="r">Debit</th><th class="r">Kredit</th><th class="r">Saldo</th></tr></thead>
+      <tbody>
+        ${before.length ? `<tr><td></td><td></td><td><i>Saldo sebelum ${fdate(from)}</i></td><td></td><td></td><td></td><td></td><td class="r">${num(opening)}</td></tr>` : ''}
+        ${rows.map((e, i) => `<tr><td>${i + 1}</td><td>${fdate(e.tgl)}</td><td>${esc(e.uraian)}${e.ket ? ` <small>(${esc(e.ket)})</small>` : ''}</td>
+          <td class="r">${e.unit ?? ''}</td><td class="r">${e.harga ? num(e.harga) : ''}</td>
+          <td class="r">${+e.debit ? num(e.debit) : ''}</td><td class="r">${+e.kredit ? num(e.kredit) : ''}</td><td class="r">${num(e.saldo)}</td></tr>`).join('')}
+      </tbody>
+      <tfoot><tr><td></td><td></td><td>Jumlah</td><td></td><td></td><td class="r">${num(t.debit)}</td><td class="r">${num(t.kredit)}</td><td class="r">${num(end)}</td></tr></tfoot>
+    </table>
+    <table class="inv-total">
+      ${before.length ? `<tr><td>Saldo sebelumnya</td><td class="r">${rp(opening)}</td></tr>` : ''}
+      <tr><td>Total pengeluaran</td><td class="r">${rp(t.debit)}</td></tr>
+      <tr><td>Total sudah dibayar / diterima</td><td class="r">${rp(t.kredit)}</td></tr>
+      <tr class="big"><td>${end < 0 ? 'SISA TAGIHAN' : end > 0 ? 'SALDO LEBIH' : 'LUNAS'}</td><td class="r">${rp(Math.abs(end))}</td></tr>
+    </table>
+    ${p.rekening && end < 0 ? `<div class="inv-pay">Pembayaran dapat ditransfer ke:<br><b>${esc(p.rekening).replace(/\n/g, '<br>')}</b></div>` : ''}
+    <div class="inv-sign"><div>Hormat kami,<div class="sp"></div><b>${esc(p.usaha || '')}</b></div></div>`;
+  const old = document.title;
+  document.title = `${end < 0 ? 'Tagihan' : 'Rekap'} ${S.book.name} ${today()}`;
+  window.print();
+  setTimeout(() => (document.title = old), 500);
+});
+
+/* ---------- Pengaturan ---------- */
+async function openSettings() {
+  S.profile = await DB.profile();
+  const f = $('#fProfile');
+  ['usaha', 'alamat', 'telp', 'rekening'].forEach(k => (f[k].value = S.profile[k] || ''));
+  $('#profMsg').textContent = '';
+  $('#demoTools').hidden = !DEMO;
+  show('vSettings');
+}
+$('#fProfile').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target;
+  const p = { ...S.profile };
+  ['usaha', 'alamat', 'telp', 'rekening'].forEach(k => (p[k] = f[k].value.trim() || null));
+  try { await DB.saveProfile(p); S.profile = p; $('#profMsg').className = 'msg ok'; $('#profMsg').textContent = 'Tersimpan.'; }
+  catch (err) { $('#profMsg').className = 'msg err'; $('#profMsg').textContent = err.message; }
+});
+$('#btnWipe').addEventListener('click', async () => {
+  if (!(await confirmBox('Hapus semua buku dan catatan demo di browser ini?', 'Hapus semua'))) return;
+  localStorage.removeItem(LSKEY); Demo._d = null; S.books = [];
+  toast('Data demo dihapus'); location.hash = '#buku';
+});
+
+/* ---------- Login ---------- */
+const lmsg = (t, ok) => { const m = $('#loginMsg'); m.textContent = t; m.className = 'msg ' + (ok ? 'ok' : 'err'); };
+$('#fLogin').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target; lmsg('Memproses…', true);
+  const { error } = await sb.auth.signInWithPassword({ email: f.email.value.trim(), password: f.pass.value });
+  if (error) lmsg(error.message === 'Invalid login credentials' ? 'Email atau kata sandi salah.' : error.message);
+  else { lmsg(''); route(); }
+});
+$('#btnSignup').addEventListener('click', async () => {
+  const f = $('#fLogin');
+  if (!f.reportValidity()) return;
+  lmsg('Mendaftarkan…', true);
+  const { data, error } = await sb.auth.signUp({ email: f.email.value.trim(), password: f.pass.value,
+    options: { emailRedirectTo: location.origin + location.pathname } });
+  if (error) return lmsg(error.message);
+  if (data.session) { lmsg(''); route(); }
+  else lmsg('Pendaftaran berhasil. Buka email Anda dan klik tautan konfirmasi, lalu masuk.', true);
+});
+$('#btnLogout').addEventListener('click', async () => {
+  await sb.auth.signOut(); S.books = []; location.hash = ''; show('vLogin');
+});
+
+/* ---------- Mulai ---------- */
+$('#appName').textContent = CFG.APP_NAME || 'Pembukuan';
+document.title = CFG.APP_NAME || 'Pembukuan';
+$('#demoBar').hidden = !DEMO;
+if (!DEMO) {
+  if (!window.supabase) { document.body.innerHTML = '<p style="padding:2rem">Gagal memuat Supabase. Periksa koneksi internet lalu muat ulang.</p>'; return; }
+  sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
+  sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_IN' || ev === 'SIGNED_OUT') route(); });
+}
+addEventListener('hashchange', route);
+route();
+})();
