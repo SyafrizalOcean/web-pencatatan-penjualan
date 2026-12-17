@@ -232,7 +232,7 @@ function renderBook() {
   $('#ledger tbody').innerHTML = rows.map(e => {
     const d = +e.debit || 0, k = +e.kredit || 0;
     const calc = e.unit != null && e.harga != null && e.unit !== '' && e.harga !== '' ? `${num(e.unit)} × ${num(e.harga)}` : '';
-    return `<tr data-id="${e.id}" class="${k > 0 && !d ? 'kredit' : ''}">
+    return `<tr data-id="${e.id}" class="${k > 0 && !d ? 'kredit' : ''}${e.id === S.flash ? ' flash' : ''}">
       <td class="n">${e.no}</td>
       <td class="date">${fdate(e.tgl)}</td>
       <td class="uraian">${esc(e.uraian)}</td>
@@ -242,7 +242,7 @@ function renderBook() {
       <td class="num ${k ? 'k amt' : 'empty-amt'}">${k ? (innerWidth <= 760 ? '+' : '') + num(k) : ''}</td>
       <td class="num saldo ${e.saldo < 0 ? 'neg' : ''}">${num(e.saldo)}</td>
       <td class="ket"${calc ? ` data-calc="${calc}"` : ''}>${esc(e.ket)}</td>
-      <td class="edit" title="Ubah">&#9998;</td>
+      <td class="edit"><button type="button" class="btn-edit" aria-label="Ubah catatan ${esc(e.uraian)}">&#9998; Ubah</button></td>
     </tr>`;
   }).join('');
   const ft = totals(rows);
@@ -328,7 +328,9 @@ fE.addEventListener('submit', async ev => {
   try {
     await DB.saveEntry(row);
     S.entries = sortEntries(await DB.entries(S.book.id));
+    S.flash = row.id || null;
     renderBook();
+    S.flash = null;
     toast(S.editing ? 'Catatan diubah' : 'Tersimpan');
     openEntry._keep = !S.editing && $('#keepOpen').checked;
     if (openEntry._keep) {
@@ -540,27 +542,141 @@ $('#btnDoImport').addEventListener('click', async () => {
   } catch (err) { toast('Gagal impor: ' + err.message); $('#btnDoImport').disabled = false; }
 });
 
+const EXCELJS_URL = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
+function loadExcelJS() {
+  if (window.ExcelJS) return Promise.resolve(window.ExcelJS);
+  return loadExcelJS._p ||= new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = EXCELJS_URL; s.onload = () => res(window.ExcelJS);
+    s.onerror = () => { loadExcelJS._p = null; rej(new Error('Pustaka Excel gagal dimuat. Periksa koneksi internet.')); };
+    document.head.appendChild(s);
+  });
+}
+
+async function exportExcel() {
+  const ExcelJS = await loadExcelJS();
+  const p = await DB.profile().catch(() => ({}));
+  const wb = new ExcelJS.Workbook();
+  wb.creator = p.usaha || CFG.APP_NAME || 'Pembukuan';
+  wb.created = new Date();
+  const ws = wb.addWorksheet('Pembukuan', {
+    views: [{ state: 'frozen', ySplit: 5, showGridLines: false }],
+    pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+      margins: { left: .4, right: .4, top: .5, bottom: .5, header: .3, footer: .3 } },
+  });
+  ws.pageSetup.printTitlesRow = '5:5';
+  ws.headerFooter.oddFooter = '&LDicetak &D&RHalaman &P dari &N';
+
+  const GREEN = 'FF14532D', LINE = 'FFBFC8C1', SOFT_IN = 'FFEAF5EE', SOFT_HEAD = 'FFF2F5F1';
+  const RP = '"Rp "#,##0;[Red]-"Rp "#,##0;"-"';
+  const NUM = '#,##0;[Red]-#,##0;""';
+  const thin = { style: 'thin', color: { argb: LINE } };
+  const box = { top: thin, left: thin, bottom: thin, right: thin };
+  ws.columns = [
+    { key: 'no', width: 5 }, { key: 'tgl', width: 13 }, { key: 'uraian', width: 40 }, { key: 'unit', width: 7 },
+    { key: 'harga', width: 15 }, { key: 'debit', width: 17 }, { key: 'kredit', width: 17 }, { key: 'saldo', width: 18 },
+    { key: 'ket', width: 24 },
+  ];
+
+  // Judul
+  ws.mergeCells('A1:I1');
+  ws.getCell('A1').value = S.book.name.toUpperCase();
+  ws.getCell('A1').font = { bold: true, size: 15, color: { argb: GREEN } };
+  ws.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(1).height = 26;
+  ws.mergeCells('A2:I2');
+  ws.getCell('A2').value = [p.usaha, S.book.client && 'Pelanggan: ' + S.book.client].filter(Boolean).join('   ·   ');
+  ws.mergeCells('A3:I3');
+  ws.getCell('A3').value = 'Diunduh ' + fdate(today());
+  ['A2', 'A3'].forEach(a => { ws.getCell(a).alignment = { horizontal: 'center' }; ws.getCell(a).font = { size: 10, color: { argb: 'FF555555' } }; });
+
+  // Kop tabel
+  const HR = 5;
+  const head = ws.getRow(HR);
+  head.values = ['NO', 'TANGGAL', 'NAMA BARANG', 'UNIT', 'HRG SATUAN', 'DEBIT', 'KREDIT', 'SALDO', 'KET'];
+  head.height = 22;
+  head.eachCell(c => {
+    c.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: GREEN } };
+    c.alignment = { horizontal: 'center', vertical: 'middle' };
+    c.border = box;
+  });
+
+  // Isi (SALDO memakai rumus agar tetap benar jika diubah di Excel)
+  const toDate = s => { if (!s) return null; const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };
+  S.withSaldo.forEach((e, i) => {
+    const r = HR + 1 + i;
+    const row = ws.getRow(r);
+    const d = +e.debit || null, k = +e.kredit || null;
+    row.values = [e.no, toDate(e.tgl), e.uraian, e.unit ?? null, e.harga ? +e.harga : null, d, k,
+      { formula: i === 0 ? `G${r}-F${r}` : `H${r - 1}+G${r}-F${r}`, result: e.saldo }, e.ket || null];
+    row.eachCell({ includeEmpty: true }, (c, col) => {
+      if (col > 9) return;
+      c.border = box;
+      c.alignment = { vertical: 'top', wrapText: col === 3 || col === 9 };
+      if (k && !d) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: SOFT_IN } };
+    });
+    row.getCell(1).alignment = { horizontal: 'center', vertical: 'top' };
+    row.getCell(2).numFmt = 'dd mmm yyyy';
+    row.getCell(2).alignment = { horizontal: 'center', vertical: 'top' };
+    row.getCell(4).numFmt = '#,##0.##';
+    row.getCell(4).alignment = { horizontal: 'center', vertical: 'top' };
+    [5, 6, 7, 8].forEach(c => (row.getCell(c).numFmt = NUM));
+    row.getCell(6).font = { color: { argb: 'FFB42318' } };
+    row.getCell(7).font = { color: { argb: 'FF157347' } };
+  });
+
+  // Jumlah
+  const first = HR + 1, last = HR + S.withSaldo.length;
+  const tr = last + 1;
+  const t = totals(S.entries);
+  const sum = (col, v) => (S.withSaldo.length ? { formula: `SUM(${col}${first}:${col}${last})`, result: v } : 0);
+  ws.getRow(tr).values = [null, null, 'JUMLAH', null, null, sum('F', t.debit), sum('G', t.kredit),
+    { formula: `G${tr}-F${tr}`, result: t.saldo }, null];
+  ws.getRow(tr).eachCell({ includeEmpty: true }, (c, col) => {
+    if (col > 9) return;
+    c.font = { bold: true };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: SOFT_HEAD } };
+    c.border = { top: { style: 'medium', color: { argb: GREEN } }, bottom: { style: 'medium', color: { argb: GREEN } }, left: thin, right: thin };
+    if (col >= 6 && col <= 8) c.numFmt = NUM;
+  });
+
+  // Ringkasan
+  const R = tr + 2;
+  const sumRows = [
+    ['Total uang keluar (debit)', { formula: `F${tr}`, result: t.debit }],
+    ['Total uang masuk (kredit)', { formula: `G${tr}`, result: t.kredit }],
+    [t.saldo < 0 ? 'SISA TAGIHAN' : t.saldo > 0 ? 'SALDO LEBIH' : 'LUNAS', { formula: `ABS(H${tr})`, result: Math.abs(t.saldo) }],
+  ];
+  sumRows.forEach(([label, val], i) => {
+    const r = R + i;
+    ws.mergeCells(`F${r}:G${r}`);
+    const a = ws.getCell(`F${r}`), b = ws.getCell(`H${r}`);
+    a.value = label; b.value = val; b.numFmt = RP;
+    a.alignment = { horizontal: 'right' };
+    const big = i === sumRows.length - 1;
+    a.font = b.font = { bold: big, size: big ? 12 : 11, color: big && t.saldo < 0 ? { argb: 'FFB42318' } : undefined };
+    if (big) [a, b].forEach(c => (c.border = { top: { style: 'medium', color: { argb: GREEN } } }));
+  });
+  if (p.rekening) {
+    const r = R + sumRows.length + 1;
+    ws.getCell(`A${r}`).value = 'Pembayaran ke: ' + p.rekening.replace(/\n/g, ' · ');
+    ws.getCell(`A${r}`).font = { italic: true, size: 10 };
+  }
+
+  if (S.withSaldo.length) ws.autoFilter = { from: { row: HR, column: 1 }, to: { row: last, column: 9 } };
+
+  const buf = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${S.book.name.replace(/[^\w\s-]/g, '').trim() || 'Pembukuan'} ${today()}.xlsx`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
 $('#btnExport').addEventListener('click', async () => {
-  try {
-    const XLSX = await loadXLSX();
-    const aoa = [[S.book.name.toUpperCase()], [S.book.client ? 'Pelanggan: ' + S.book.client : ''], [],
-      ['NO', 'TANGGAL', 'NAMA BARANG', 'UNIT', 'HRG SATUAN', 'DEBIT', 'KREDIT', 'SALDO', 'KET']];
-    S.withSaldo.forEach(e => aoa.push([e.no, fdate(e.tgl), e.uraian, e.unit ?? '', e.harga ? +e.harga : '',
-      +e.debit || '', +e.kredit || '', e.saldo, e.ket || '']));
-    const t = totals(S.entries);
-    aoa.push(['', '', 'JUMLAH', '', '', t.debit, t.kredit, t.saldo, '']);
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!cols'] = [4, 12, 38, 6, 13, 14, 14, 15, 20].map(w => ({ wch: w }));
-    ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 8 } }];
-    const range = XLSX.utils.decode_range(ws['!ref']);
-    for (let r = 4; r <= range.e.r; r++) for (const c of [4, 5, 6, 7]) {
-      const cell = ws[XLSX.utils.encode_cell({ r, c })];
-      if (cell && cell.t === 'n') cell.z = '#,##0;-#,##0';
-    }
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Pembukuan');
-    XLSX.writeFile(wb, S.book.name.replace(/[^\w\s-]/g, '').trim() + '.xlsx');
-  } catch (err) { toast(err.message); }
+  try { toast('Menyiapkan file Excel…'); await exportExcel(); toast('File Excel diunduh'); }
+  catch (err) { console.error(err); toast('Gagal membuat Excel: ' + err.message); }
 });
 
 /* ---------- Cetak tagihan ---------- */

@@ -5,10 +5,11 @@ Web sederhana untuk mengganti pembukuan Excel (format "TANGGAL · NAMA BARANG ·
 ## Fitur
 - **Buku per proyek/pelanggan** (mis. "Pembukuan WiFi Padang"), bisa diarsipkan jika selesai.
 - **Catat transaksi** dari HP atau laptop: uang keluar (debit) / uang masuk (kredit), unit × harga satuan dihitung otomatis.
+- **Semua catatan bisa diubah atau dihapus**: ketuk baris atau tombol *Ubah*.
 - **Saldo berjalan** seperti di Excel, plus ringkasan: total keluar, total masuk, sisa tagihan.
 - **Cari & saring** per kata, rentang tanggal, atau jenis transaksi.
 - **Impor dari Excel lama** (.xlsx/.xls/.csv) — baris judul dicari otomatis, tanggal kosong mengikuti baris sebelumnya, dan saldo dicocokkan dengan kolom SALDO di Excel.
-- **Unduh ke Excel** kapan saja.
+- **Unduh ke Excel yang rapi**: judul, kop berwarna, garis tabel, format angka, baris uang masuk diberi warna, baris jumlah, ringkasan sisa tagihan, siap cetak A4. Kolom SALDO dan JUMLAH berupa rumus, jadi tetap benar kalau angkanya diubah di Excel.
 - **Cetak / simpan PDF tagihan** dengan kop usaha, rincian, sisa tagihan, dan nomor rekening (bisa per periode tanggal).
 - **Akun login** — setiap akun hanya melihat datanya sendiri.
 

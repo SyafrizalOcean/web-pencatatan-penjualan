@@ -148,7 +148,14 @@ input.money.big { font-size: 1.3rem; padding: .7rem .8rem; }
 .ledger td.k { color: var(--in); }
 .ledger td.date { white-space: nowrap; color: #3b463f; }
 .ledger td.ket { color: var(--muted); font-size: .84rem; }
-.ledger td.edit { width: 1%; color: #9aa59e; }
+.ledger td.edit { width: 1%; white-space: nowrap; }
+.btn-edit {
+  font: inherit; font-size: .8rem; font-weight: 600; color: var(--brand-2); background: var(--brand-soft);
+  border: 0; border-radius: 7px; padding: .3rem .6rem; cursor: pointer;
+}
+.btn-edit:hover { background: #d4eadb; }
+.ledger tr.flash td { animation: flash 1.6s ease-out; }
+@keyframes flash { from { background: #fff3b0; } }
 .ledger tfoot td { font-weight: 700; border-top: 2px solid var(--line); border-bottom: 0; background: #fafbf8; }
 .ledger tr.kredit td { background: #f4faf6; }
 
@@ -162,13 +169,14 @@ input.money.big { font-size: 1.3rem; padding: .7rem .8rem; }
   .ledger tr.kredit { background: #f4faf6; }
   .ledger tr.kredit td:not(.edit) { background: transparent; }
   .ledger td { padding: 0; border: 0; }
-  .ledger td.n, .ledger td.edit, .ledger td.harga-col, .ledger td.unit-col, .ledger td.empty-amt { display: none; }
+  .ledger td.n, .ledger td.harga-col, .ledger td.unit-col, .ledger td.empty-amt { display: none; }
   .ledger td.date { grid-column: 1; grid-row: 1; font-size: .78rem; color: var(--muted); }
   .ledger td.uraian { grid-column: 1; grid-row: 2; font-weight: 600; }
   .ledger td.amt { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-size: .98rem; }
   .ledger td.saldo { grid-column: 2; grid-row: 3; font-size: .75rem; }
   .ledger td.saldo::before { content: 'Saldo '; font-family: 'Plus Jakarta Sans', sans-serif; color: var(--muted); }
   .ledger td.ket { grid-column: 1; grid-row: 3; }
+  .ledger td.edit { grid-column: 2; grid-row: 4; justify-self: end; margin-top: .35rem; width: auto; }
   .ledger td.ket:empty:not([data-calc]) { display: none; }
   .ledger td.ket[data-calc]::before { content: attr(data-calc); display: block; }
   .head-row .actions { width: 100%; }
@@ -242,3 +250,4 @@ input.money.big { font-size: 1.3rem; padding: .7rem .8rem; }
 .inv-sign { margin-top: 24pt; display: flex; justify-content: flex-end; text-align: center; font-size: 9.5pt; }
 .inv-sign div { width: 45%; }
 .inv-sign .sp { height: 48pt; }
+.edit-hint { margin: 0 0 .5rem; }
