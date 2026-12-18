@@ -39,8 +39,11 @@ create table if not exists public.profiles (
   alamat      text,
   telp        text,
   rekening    text,
+  tema        jsonb,              -- pilihan tampilan: warna, mode gelap, ukuran huruf
   updated_at  timestamptz not null default now()
 );
+
+alter table public.profiles add column if not exists tema jsonb;
 
 -- 4. Keamanan: setiap akun hanya bisa melihat & mengubah datanya sendiri
 alter table public.books    enable row level security;

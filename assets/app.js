@@ -137,6 +137,10 @@ function show(id) {
 }
 async function route() {
   if (!DEMO && !(await DB.session())) { show('vLogin'); return; }
+  if (!S.themeSynced) { // ambil tema dari akun (sekali per sesi)
+    S.themeSynced = true;
+    DB.profile().then(p => { S.profile = { ...p, ...S.profile }; if (p && p.tema) { THEME.save(p.tema); if (!$('#vSettings').hidden) paintThemeUI(); } }).catch(() => {});
+  }
   const h = location.hash.replace(/^#/, '');
   try {
     if (h.startsWith('buku/')) await openBook(h.slice(5));
@@ -150,6 +154,14 @@ function totals(rows) {
   let debit = 0, kredit = 0;
   rows.forEach(r => { debit += +r.debit || 0; kredit += +r.kredit || 0; });
   return { debit, kredit, saldo: kredit - debit };
+}
+function summaryHTML(t, label, sub) {
+  const cls = t.saldo < 0 ? 'neg' : t.saldo > 0 ? 'pos' : '';
+  return `<div class="sum-main"><span class="k">${label}</span><span class="v ${cls}">${rp(t.saldo)}</span><span class="s">${sub}</span></div>
+    <div class="sum-side">
+      <div><span class="k"><i class="dotc out"></i>Uang keluar</span><span class="v">${rp(t.debit)}</span></div>
+      <div><span class="k"><i class="dotc in"></i>Uang masuk</span><span class="v">${rp(t.kredit)}</span></div>
+    </div>`;
 }
 function saldoLabel(s) {
   if (s < 0) return 'Saldo minus (belum tertutup)';
@@ -195,10 +207,9 @@ async function openBooks() {
   let spent = 0, paid = 0;
   active.forEach(b => { const t = by[b.id]; if (t) { spent += t.debit; paid += t.kredit; } });
   const all = paid - spent;
-  $('#sumAll').innerHTML = active.length ? `
-    <div class="stat main ${all < 0 ? 'neg' : 'pos'}"><div class="k">Saldo semua buku</div><div class="v ${all < 0 ? 'neg' : all > 0 ? 'pos' : ''}">${rp(all)}</div><div class="s">dari ${active.length} buku aktif</div></div>
-    <div class="stat out"><div class="k">Total uang keluar</div><div class="v">${rp(spent)}</div></div>
-    <div class="stat in"><div class="k">Total uang masuk</div><div class="v">${rp(paid)}</div></div>` : '';
+  $('#sumAll').innerHTML = active.length
+    ? summaryHTML({ saldo: all, debit: spent, kredit: paid }, 'Saldo semua buku', `${active.length} buku aktif`) : '';
+  $('#sumAll').hidden = !active.length;
   show('vBooks');
 }
 
@@ -228,10 +239,8 @@ function renderBook() {
   let saldo = 0;
   S.withSaldo = S.entries.map((e, i) => { saldo += (+e.kredit || 0) - (+e.debit || 0); return { ...e, no: i + 1, saldo }; });
   const t = totals(S.entries);
-  $('#bkStats').innerHTML = `
-    <div class="stat main ${t.saldo < 0 ? 'neg' : 'pos'}"><div class="k">${saldoLabel(t.saldo)}</div><div class="v ${t.saldo < 0 ? 'neg' : t.saldo > 0 ? 'pos' : ''}">${rp(t.saldo)}</div><div class="s">${t.saldo < 0 ? 'Uang keluar lebih besar dari uang masuk' : t.saldo > 0 ? 'Uang masuk lebih besar dari uang keluar' : 'Uang masuk = uang keluar'} · ${S.entries.length} catatan</div></div>
-    <div class="stat out"><div class="k">Total uang keluar (debit)</div><div class="v">${rp(t.debit)}</div></div>
-    <div class="stat in"><div class="k">Total uang masuk (kredit)</div><div class="v">${rp(t.kredit)}</div></div>`;
+  $('#bkStats').innerHTML = summaryHTML(t, saldoLabel(t.saldo),
+    `${t.saldo < 0 ? 'Uang keluar lebih besar dari uang masuk' : t.saldo > 0 ? 'Uang masuk lebih besar dari uang keluar' : 'Uang masuk sama dengan uang keluar'} · ${S.entries.length} catatan`);
 
   const rows = filtered();
   const isFiltered = rows.length !== S.withSaldo.length;
@@ -265,7 +274,20 @@ function renderBook() {
   $('#uraianList').innerHTML = [...new Set(S.entries.map(e => e.uraian))].slice(-200).map(u => `<option value="${esc(u)}">`).join('');
 }
 
-['#fq', '#fFrom', '#fTo', '#fType'].forEach(s => $(s).addEventListener('input', () => S.book && renderBook()));
+function filterDot() {
+  const n = [$('#fFrom').value, $('#fTo').value, $('#fType').value].filter(Boolean).length;
+  $('#filterDot').hidden = !n;
+}
+['#fq', '#fFrom', '#fTo', '#fType'].forEach(s => $(s).addEventListener('input', () => { filterDot(); S.book && renderBook(); }));
+$('#btnFilter').addEventListener('click', () => {
+  const box = $('#filterBox'); box.hidden = !box.hidden;
+  $('#btnFilter').setAttribute('aria-expanded', String(!box.hidden));
+  $('#btnFilter').classList.toggle('on', !box.hidden);
+});
+$('#btnClearFilter').addEventListener('click', () => {
+  $('#fFrom').value = $('#fTo').value = $('#fType').value = '';
+  filterDot(); renderBook();
+});
 addEventListener('resize', () => { clearTimeout(renderBook._t); renderBook._t = setTimeout(() => !$('#vBook').hidden && renderBook(), 200); });
 $('#ledger tbody').addEventListener('click', e => {
   const tr = e.target.closest('tr[data-id]');
@@ -465,8 +487,7 @@ $('#btnNewBook').addEventListener('click', () => openBookForm());
 $('#btnEditBook').addEventListener('click', () => openBookForm(S.book));
 
 /* ---------- Menu Lainnya ---------- */
-$('#btnMore').addEventListener('click', e => { e.stopPropagation(); $('#moreList').hidden = !$('#moreList').hidden; });
-document.addEventListener('click', () => ($('#moreList').hidden = true));
+
 
 /* ---------- Excel ---------- */
 function loadXLSX() {
@@ -640,7 +661,9 @@ async function exportExcel() {
   ws.pageSetup.printTitlesRow = '5:5';
   ws.headerFooter.oddFooter = '&LDicetak &D&RHalaman &P dari &N';
 
-  const GREEN = 'FF14532D', LINE = 'FFBFC8C1', SOFT_IN = 'FFEAF5EE', SOFT_HEAD = 'FFF2F5F1';
+  const accent = THEME.get().color.replace('#', '').toUpperCase();
+  const GREEN = 'FF' + accent, LINE = 'FFBFC8C1', SOFT_IN = 'FFEAF5EE', SOFT_HEAD = 'FFF2F4F3';
+  const HEAD_TXT = THEME.lum(THEME.get().color) > 0.42 ? 'FF111111' : 'FFFFFFFF';
   const RP = '"Rp "#,##0;[Red]-"Rp "#,##0;"-"';
   const NUM = '#,##0;[Red]-#,##0;""';
   const thin = { style: 'thin', color: { argb: LINE } };
@@ -669,7 +692,7 @@ async function exportExcel() {
   head.values = ['NO', 'TANGGAL', 'NAMA BARANG', 'UNIT', 'HRG SATUAN', 'DEBIT', 'KREDIT', 'SALDO', 'KET'];
   head.height = 22;
   head.eachCell(c => {
-    c.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    c.font = { bold: true, color: { argb: HEAD_TXT } };
     c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: GREEN } };
     c.alignment = { horizontal: 'center', vertical: 'middle' };
     c.border = box;
@@ -797,12 +820,42 @@ $('#btnPrint').addEventListener('click', async () => {
   setTimeout(() => (document.title = old), 500);
 });
 
+/* ---------- Tampilan (tema) ---------- */
+function paintThemeUI() {
+  const t = THEME.get();
+  const sw = $('#swatches');
+  if (!sw.children.length) {
+    sw.innerHTML = THEME.PRESETS.map(([n, c]) =>
+      `<button type="button" class="sw" role="radio" data-c="${c}" style="--c:${c}" title="${n}" aria-label="${n}"><span>${n}</span></button>`).join('');
+    $$('.sw', sw).forEach(b => b.addEventListener('click', () => setTheme({ color: b.dataset.c })));
+  }
+  const preset = THEME.PRESETS.some(([, c]) => c === t.color);
+  $$('.sw', sw).forEach(b => { const on = b.dataset.c === t.color; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
+  $('#customColor').value = t.color;
+  $('.custom-color').classList.toggle('on', !preset);
+  $$('.seg3').forEach(g => $$('button', g).forEach(b => b.classList.toggle('on', t[g.dataset.key] === b.dataset.v)));
+}
+let themeT;
+function setTheme(patch) {
+  THEME.save({ ...THEME.get(), ...patch });
+  paintThemeUI();
+  clearTimeout(themeT);
+  themeT = setTimeout(async () => { // simpan juga ke akun agar sama di HP & laptop
+    try { S.profile = { ...S.profile, tema: THEME.get() }; await DB.saveProfile(S.profile); }
+    catch (err) { console.warn('Tema belum tersimpan ke akun:', err.message); }
+  }, 600);
+}
+$('#customColor').addEventListener('input', e => setTheme({ color: e.target.value }));
+$$('.seg3').forEach(g => $$('button', g).forEach(b => b.addEventListener('click', () => setTheme({ [g.dataset.key]: b.dataset.v }))));
+$('#btnThemeReset').addEventListener('click', () => setTheme({ ...THEME.DEFAULT }));
+
 /* ---------- Pengaturan ---------- */
 async function openSettings() {
   S.profile = await DB.profile();
   const f = $('#fProfile');
   ['usaha', 'alamat', 'telp', 'rekening'].forEach(k => (f[k].value = S.profile[k] || ''));
   $('#profMsg').textContent = '';
+  paintThemeUI();
   $('#demoTools').hidden = !DEMO;
   $('#acctBox').hidden = DEMO;
   if (!DEMO) $('#acctEmail').textContent = (await DB.session())?.user?.email || '';
@@ -884,7 +937,7 @@ $('#fNewPass').addEventListener('submit', async e => {
 });
 $('#btnLogout2').addEventListener('click', () => $('#btnLogout').click());
 $('#btnLogout').addEventListener('click', async () => {
-  await sb.auth.signOut(); S.books = []; history.replaceState(null, '', location.pathname); show('vLogin');
+  await sb.auth.signOut(); S.books = []; S.themeSynced = false; S.profile = {}; history.replaceState(null, '', location.pathname); show('vLogin');
 });
 
 /* Tombol Batal di semua dialog */

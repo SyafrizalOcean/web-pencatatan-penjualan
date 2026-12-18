@@ -3,11 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#14532d">
+<meta name="theme-color" content="#ffffff">
 <title>Pembukuan</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="assets/theme.js"></script>
 <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
@@ -61,14 +62,14 @@
 
   <!-- DAFTAR BUKU -->
   <section id="vBooks" class="view" hidden>
-    <div class="head-row">
-      <div>
-        <h1>Buku pembukuan</h1>
-        <p class="muted">Satu buku untuk satu proyek atau satu pelanggan.</p>
+    <div class="book-head">
+      <div class="bh-title">
+        <h1>Buku saya</h1>
+        <p class="muted">Satu buku untuk satu proyek, toko, atau pelanggan.</p>
       </div>
       <button class="btn primary" id="btnNewBook">+ Buku baru</button>
     </div>
-    <div id="sumAll" class="stats"></div>
+    <div id="sumAll" class="summary"></div>
     <div id="bookList" class="book-grid"></div>
     <details class="archived" id="archWrap" hidden>
       <summary>Buku diarsipkan</summary>
@@ -79,68 +80,90 @@
   <!-- ISI BUKU -->
   <section id="vBook" class="view" hidden>
     <a href="#buku" class="back">&larr; Semua buku</a>
-    <div class="head-row">
-      <div>
+    <div class="book-head">
+      <div class="bh-title">
         <h1 id="bkTitle"></h1>
         <p class="muted" id="bkSub"></p>
       </div>
-      <div class="actions">
-        <button class="btn" id="btnEditBook">Ubah buku</button>
-        <div class="menu">
-          <button class="btn" id="btnMore">Lainnya &#9662;</button>
-          <div class="menu-list" id="moreList" hidden>
-            <button id="btnImport">Impor dari Excel</button>
-            <button id="btnExport">Unduh Excel</button>
-            <button id="btnPrint">Cetak / PDF tagihan</button>
-          </div>
-        </div>
-        <button class="btn out-btn add-d" data-add="d">&minus; Uang keluar</button>
-        <button class="btn in-btn add-k" data-add="k">+ Uang masuk</button>
+      <div class="add-btns">
+        <button class="btn out-btn" data-add="d">&minus; Uang keluar</button>
+        <button class="btn in-btn" data-add="k">+ Uang masuk</button>
       </div>
     </div>
 
-    <div id="bkStats" class="stats"></div>
+    <div id="bkStats" class="summary"></div>
 
-    <div class="filters">
-      <input type="search" id="fq" placeholder="Cari nama barang / keterangan">
-      <label class="inline">Dari <input type="date" id="fFrom"></label>
-      <label class="inline">Sampai <input type="date" id="fTo"></label>
-      <select id="fType">
-        <option value="">Semua</option>
-        <option value="d">Pengeluaran saja</option>
-        <option value="k">Uang masuk saja</option>
-      </select>
+    <div class="toolbar" role="toolbar" aria-label="Alat buku">
+      <button class="tool" id="btnExport"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg><span>Unduh Excel</span></button>
+      <button class="tool" id="btnPrint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M7 14h10v6H7z"/></svg><span>Cetak / PDF</span></button>
+      <button class="tool" id="btnImport"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M5 19h14"/></svg><span>Impor Excel</span></button>
+      <button class="tool" id="btnEditBook"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg><span>Ubah buku</span></button>
     </div>
 
-    <p class="hint edit-hint">Ketuk baris atau tombol <b>Ubah</b> untuk mengedit atau menghapus catatan.</p>
+    <div class="searchbar">
+      <input type="search" id="fq" placeholder="Cari catatan…" aria-label="Cari catatan">
+      <button class="tool" id="btnFilter" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg><span>Filter</span><b class="dot" id="filterDot" hidden></b></button>
+    </div>
+    <div class="filters" id="filterBox" hidden>
+      <label>Dari tanggal<input type="date" id="fFrom"></label>
+      <label>Sampai tanggal<input type="date" id="fTo"></label>
+      <label>Jenis
+        <select id="fType">
+          <option value="">Semua</option>
+          <option value="d">Uang keluar saja</option>
+          <option value="k">Uang masuk saja</option>
+        </select>
+      </label>
+      <button class="link-btn" type="button" id="btnClearFilter">Hapus filter</button>
+    </div>
+
     <div class="table-wrap card">
       <table class="ledger" id="ledger">
         <thead>
           <tr>
-            <th class="n">No</th><th>Tanggal</th><th>Nama barang / uraian</th>
-            <th class="r">Unit</th><th class="r">Harga satuan</th>
-            <th class="r">Debit</th><th class="r">Kredit</th><th class="r">Saldo</th><th>Ket</th><th></th>
+            <th class="n">No</th><th>Tanggal</th><th>Uraian</th>
+            <th class="r">Unit</th><th class="r">Harga</th>
+            <th class="r">Keluar <small>(debit)</small></th><th class="r">Masuk <small>(kredit)</small></th><th class="r">Saldo</th><th>Ket</th><th></th>
           </tr>
         </thead>
         <tbody></tbody>
         <tfoot></tfoot>
       </table>
-      <div id="emptyBook" class="empty" hidden>
-        Belum ada catatan.
-      </div>
+      <div id="emptyBook" class="empty" hidden>Belum ada catatan.</div>
     </div>
+    <p class="hint center">Ketuk catatan untuk mengubah atau menghapusnya.</p>
     <div class="bottom-bar">
       <button class="btn out-btn" data-add="d">&minus; Uang keluar</button>
       <button class="btn in-btn" data-add="k">+ Uang masuk</button>
     </div>
-    <p class="hint">Debit = uang keluar (belanja, ongkir, fee). Kredit = uang masuk (deposit, pembayaran). Saldo minus = uang keluar lebih besar dari uang masuk (misalnya sisa tagihan yang belum dibayar).</p>
   </section>
 
   <!-- PENGATURAN -->
   <section id="vSettings" class="view narrow" hidden>
     <h1>Pengaturan</h1>
+    <div class="card pad stack" id="themeBox">
+      <div><h2>Tampilan</h2><p class="muted">Langsung berubah saat dipilih dan tersimpan otomatis.</p></div>
+      <div class="field">
+        <span class="lt">Warna utama</span>
+        <div class="swatches" id="swatches" role="radiogroup" aria-label="Warna utama"></div>
+        <label class="custom-color"><input type="color" id="customColor"><span>Pilih warna lain…</span></label>
+      </div>
+      <div class="field">
+        <span class="lt">Mode</span>
+        <div class="seg3" data-key="mode">
+          <button type="button" data-v="light">Terang</button><button type="button" data-v="dark">Gelap</button><button type="button" data-v="auto">Ikuti HP</button>
+        </div>
+      </div>
+      <div class="field">
+        <span class="lt">Ukuran huruf</span>
+        <div class="seg3" data-key="size">
+          <button type="button" data-v="m">Normal</button><button type="button" data-v="l">Besar</button><button type="button" data-v="xl">Sangat besar</button>
+        </div>
+      </div>
+      <button type="button" class="link-btn left" id="btnThemeReset">Kembalikan ke tampilan bawaan</button>
+    </div>
     <form id="fProfile" class="card pad stack">
-      <p class="muted">Dipakai sebagai kop pada tagihan yang dicetak.</p>
+      <div><h2>Data usaha</h2><p class="muted">Dipakai sebagai kop pada tagihan PDF dan file Excel.</p></div>
       <label>Nama usaha<input name="usaha" placeholder="Contoh: Andhu Net"></label>
       <label>Alamat<input name="alamat"></label>
       <label>No. HP / WhatsApp<input name="telp"></label>

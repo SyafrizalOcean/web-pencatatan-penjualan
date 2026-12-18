@@ -6,6 +6,8 @@ Web sederhana untuk mengganti pembukuan Excel (format "TANGGAL · NAMA BARANG ·
 - **Buku per proyek/pelanggan** (mis. "Pembukuan WiFi Padang"), bisa diarsipkan jika selesai.
 - **Untuk siapa saja**: halaman depan, daftar akun, masuk, dan lupa kata sandi. Pengguna baru disambut dengan pilihan buku (Proyek, Toko, Kas harian, …).
 - **Input cepat**: tombol besar *Uang keluar* / *Uang masuk* (di HP menempel di bawah layar), cukup isi "untuk apa" dan jumlah. Jumlah bisa ditulis `150rb`, `1,5jt`, `2 juta`, atau ketik 150 lalu tekan *× ribu*. Unit × harga satuan dan keterangan opsional (disembunyikan).
+- **Tampilan bisa diatur sendiri** (menu Pengaturan → Tampilan): 10 pilihan warna + warna bebas, mode terang/gelap/ikuti HP, dan ukuran huruf. Tersimpan di browser dan di akun; warna ikut ke file Excel dan PDF tagihan.
+- **Semua alat langsung terlihat**: Unduh Excel, Cetak / PDF, Impor Excel, Ubah buku. Filter tanggal/jenis dibuka lewat tombol Filter.
 - **Semua catatan bisa diubah atau dihapus**: ketuk baris atau tombol *Ubah*.
 - **Saldo berjalan** seperti di Excel, plus ringkasan: total keluar, total masuk, sisa tagihan.
 - **Cari & saring** per kata, rentang tanggal, atau jenis transaksi.
@@ -42,6 +44,7 @@ Web ini untuk **siapa saja**: setiap orang mendaftar dengan email + kata sandi, 
 |---|---|
 | `index.html` | Semua halaman: masuk, daftar buku, isi buku, pengaturan, dialog |
 | `assets/app.js` | Logika: penyimpanan (Supabase / demo), tampilan, impor-ekspor Excel, cetak tagihan |
-| `assets/style.css` | Tampilan (responsif HP) dan gaya cetak tagihan |
+| `assets/style.css` | Tampilan (responsif HP, mode gelap lewat variabel warna) dan gaya cetak tagihan |
+| `assets/theme.js` | Tema pengguna: warna utama, terang/gelap, ukuran huruf (dimuat di `<head>`) |
 | `assets/config.js` | Alamat & anon key Supabase |
-| `supabase/schema.sql` | Tabel `books`, `entries`, `profiles` + aturan keamanan (RLS) |
+| `supabase/schema.sql` | Tabel `books`, `entries`, `profiles` (termasuk kolom `tema`) + aturan keamanan (RLS) |
